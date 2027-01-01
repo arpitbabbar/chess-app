@@ -169,7 +169,7 @@ export function explain(c) {
     else why.push(`${foe} answers ${r.san}, and the line that follows wins material.`);
     const worst = inDanger(played.fen, side)[0];
     if (worst && r.to !== worst.sq && worst.gain > free && worst.gain <= -cost.net + 1) why.push(`${cap(the(worst))} is also left hanging to ${worst.san}.`);
-    why.push(`Once the captures are over, ${me} has lost ${trade(cost.lost, cost.won)}.`);
+    why.push(cost.lost.length ? `Once the captures are over, ${me} has lost ${trade(cost.lost, cost.won)}${cost.theirNew ? `, and ${foe} has a new queen` : ''}.` : `${foe} gets a new queen.`);
   }
   if (!mateFor && could.net >= 1 && could.net > cost.net && why.length < 3) why.push(`There was material to win here with ${best[0].san}.`);
   if (!why.length) {

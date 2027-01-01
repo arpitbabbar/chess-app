@@ -55,8 +55,8 @@ export function label(m, before, after, prevLoss = 0) {
   const mated = l => l && l.mate != null && Math.abs(l.mate) <= 5 && (l.mate > 0) !== (m.side === 'w');
   if (!isBest && !after.over && mated(after.lines[0]) && !mated(top) && loss < 0.05) return out('inaccuracy');
   if (after.over === 'mate') return out('best');
+  if (loss <= 0.05 && now >= 0.45 && (other == null || other < 0.95) && m.sacrifice()) return out('brilliant');   // best or nearly best
   if (loss <= 0.02) {
-    if (now >= 0.45 && (other == null || other < 0.95) && m.sacrifice()) return out('brilliant');
     if (isBest && second != null && !m.obvious && was >= 0.4 && second < 0.9 && was - second >= 0.15) return out('great');
     return out(isBest ? 'best' : 'excellent');
   }

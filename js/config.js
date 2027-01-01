@@ -1,6 +1,6 @@
 // App settings you may need to change. Nothing secret lives here.
 export const APP_NAME = 'Chess Review';   // working name: change it here (and in index.html, manifest.json)
-export const APP_VERSION = '0.1.0';       // bump together with CACHE in sw.js
+export const APP_VERSION = '0.2.0';       // bump together with CACHE in sw.js
 
 export const ENGINES = {
   lite: {
@@ -15,5 +15,12 @@ export const ENGINES = {
     sha256: '991bede2f253ebb08ff01fcc48270f4b9c8e66b12d5bd5f8d6f52eb3e3b3a740',
   },
 };
-export const DEPTHS = { quick: { name: 'Quick', depth: 12 }, normal: { name: 'Normal', depth: 16 }, deep: { name: 'Deep', depth: 20 } };
-export const LINES = 3;   // how many candidate moves the engine reports per position
+// first = quick look at every position; then the moves that matter (mistakes, big swings, only moves) get `again`, and sacrifices `sac`
+export const DEPTHS = {   // [how deep, at most this many milliseconds per position]
+  quick: { name: 'Quick', first: [10, 500], again: [15, 600], sac: [18, 1500] },
+  normal: { name: 'Normal', first: [12, 1000], again: [18, 1500], sac: [22, 4000] },
+  deep: { name: 'Deep', first: [15, 2500], again: [22, 5000], sac: [26, 12000] },
+};
+export const REVIEW = 2;       // bump when reviews should be redone with a better method
+export const LINES = 2;        // candidate moves per position in a review (two are needed to spot "the only good move")
+export const LIVE = { lines: 3, depth: 24 };   // the analysis board

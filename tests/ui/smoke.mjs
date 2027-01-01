@@ -33,7 +33,8 @@ const t0 = Date.now();
 await b.click('[data-action="start"]');
 ok(await waitFor(b, `document.querySelectorAll('.board img').length === 32`, 5000), 'the board shows straight away');
 await b.shot(SHOTS + '02-working.png');
-ok(await waitFor(b, `!!window.__chess.R?.sum`, 90000), `review finished in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+ok(await waitFor(b, `!!window.__chess.R?.sum`, 90000), `every move has a label after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+ok(await waitFor(b, `!window.__chess.R.job`, 90000), `second look finished after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 ok(/moments that decided the game/i.test(await b.text('#panel')), 'summary lists the key moments');
 ok((await b.text('.review-head')).includes('Italian Game'), 'opening is named');
 await b.shot(SHOTS + '03-summary.png');
@@ -64,21 +65,62 @@ ok(await b.eval(`document.querySelector('.sq').dataset.sq === 'h1'`), 'board tur
 await b.eval(`document.querySelector('#graph').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: document.querySelector('#graph').getBoundingClientRect().left + 2 }))`);
 ok(await b.eval(`window.__chess.R.ply === 0`), 'tapping the graph jumps to that move');
 
+// analysis board from the game: move pieces with real touches and a real mouse
+const mid = sq => b.eval(`(() => { const r = document.querySelector('#board [data-sq="${sq}"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+const tap = async sq => { const [x, y] = await mid(sq); await b.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await b.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(120); };
+const pull = async (from, to) => { const [x, y] = await mid(from), [u, v] = await mid(to); const m = (type, x, y) => b.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }); await m('mousePressed', x, y); await m('mouseMoved', (x + u) / 2, (y + v) / 2); await m('mouseMoved', u, v); await m('mouseReleased', u, v); await sleep(150); };
+const line = `window.__chess.R.line?.steps.map(s => s.san).join(' ')`;
+await b.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+await b.click('[data-action="flip"]');
+await b.click('#moves [data-ply="6"]'); await b.eval('scrollTo(0, 0)');
+await tap('f3');
+ok(await b.eval(`document.querySelectorAll('.dot-to, .take').length > 3`), 'tapping a piece shows where it can go');
+await b.shot(SHOTS + '10-picked.png');
+await tap('d4');
+ok(await b.eval(line) === 'Nxd4', 'tapping a square plays your own move');
+ok(await waitFor(b, `/Nxd4 is /.test(document.querySelector('#panel').innerText) && document.querySelectorAll('.tops .row').length === 3`, 8000), 'your move is labelled and the live engine shows 3 lines');
+await pull('e5', 'd4');
+ok(await b.eval(line) === 'Nxd4 exd4', 'dragging a piece works too');
+ok(await waitFor(b, `/exd4 is /.test(document.querySelector('#panel').innerText)`, 8000), 'the reply is labelled');
+await b.shot(SHOTS + '11-analysis.png');
+await pull('d1', 'd8'); ok(await b.eval(line) === 'Nxd4 exd4', 'illegal moves snap back');
+await tap('d1'); await tap('h5'); await b.click('[data-action="prev"]'); await tap('e1'); await tap('g1');
+ok(await b.eval(line) === 'Nxd4 exd4 O-O', 'going back and playing something else replaces the line');
+await waitFor(b, `document.querySelectorAll('.tops .line button').length > 5`, 8000);
+await b.click('.tops .line button:nth-of-type(2)');
+ok((await b.eval(line)).split(' ').length === 5, 'tapping an engine move adds it to your line');
+await b.click('[data-action="line-close"]');
+ok(await b.eval(`!window.__chess.R.line && window.__chess.R.ply === 6 && /is a book move/.test(document.querySelector('#panel').innerText)`), 'back to the game where you left it');
+await b.click('#try'); ok(/best moves now/i.test(await b.text('#panel')), 'the Analyse button opens it too');
+
+// empty analysis board, with a promotion
+await b.goto(BASE); await b.click('[data-action="free"]');
+ok(await waitFor(b, `document.querySelectorAll('.tops .row').length === 3`, 8000), 'empty analysis board: the engine is live');
+for (const [f, t] of ['a2a4', 'b7b5', 'a4b5', 'a7a6', 'b5a6', 'c8b7', 'a6b7', 'h7h6'].map(m => [m.slice(0, 2), m.slice(2)])) { await tap(f); await tap(t); }
+await tap('b7'); await tap('a8'); await b.shot(SHOTS + '12-promote.png');
+await b.click('[data-action="promote"][data-uci="b7a8n"]');
+ok((await b.eval(line)).endsWith('bxa8=N'), 'you choose what a pawn becomes');
+await b.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+await sleep(2500); await b.shot(SHOTS + '13-free.png');
+ok(!(await b.eval(`[...document.querySelectorAll('.say, .tops')].map(e => e.innerText).join().includes('undefined')`)), 'no stray text');
+
 // saved, and no second wait
 await b.goto(BASE);
 ok((await b.text('.list')).includes('Asha'), 'the game is kept in the list');
 await b.click('.game-row .open');
 ok(await waitFor(b, `!!window.__chess.R?.sum && !window.__chess.R.job`, 1500), 'opening it again is instant');
 await b.click('[data-action="home"]');
-await b.click('[data-action="remove"]'); ok(!(await b.text('#app')).includes('Asha'), 'a game can be removed');
-await b.click('[data-action="undo"]'); ok((await b.text('#app')).includes('Asha'), 'and brought back');
+const rows = () => b.eval(`document.querySelectorAll('.game-row').length`), had = await rows();
+await b.click('[data-action="remove"]'); ok(await rows() === had - 1, `a game can be removed (${had} → ${await rows()})`);
+await b.click('[data-action="undo"]'); ok(await rows() === had, 'and brought back');
 
 // the sample, on a laptop screen in light mode
 await b.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
 await b.scheme(false);
 await b.click('[data-action="sample"]');
 const t1 = Date.now();
-ok(await waitFor(b, `!!window.__chess.R?.sum`, 120000), `famous game reviewed in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
+ok(await waitFor(b, `!!window.__chess.R?.sum`, 120000), `famous game: labels after ${((Date.now() - t1) / 1000).toFixed(1)} s`);
+ok(await waitFor(b, `!window.__chess.R.job`, 120000), `famous game: done after ${((Date.now() - t1) / 1000).toFixed(1)} s`);
 await b.shot(SHOTS + '07-laptop.png');
 await b.click('#moves [data-ply="31"]');
 ok((await b.text('#panel')).includes('is brilliant'), "Morphy's queen sacrifice is brilliant");
@@ -94,7 +136,7 @@ if (process.env.FULL) {
   await b.click('#modal-body [data-key="engine"][data-value="full"]'); await b.click('#modal-body [data-key="depth"][data-value="quick"]');
   await b.shot(SHOTS + '09-again.png');
   const t2 = Date.now(); await b.click('[data-action="rerun"]');
-  ok(await waitFor(b, `!!window.__chess.R?.sum || !!window.__chess.R?.error`, 400000) && !(await b.eval(`window.__chess.R.error`)), `full engine: downloaded and reviewed in ${((Date.now() - t2) / 1000).toFixed(1)} s ${await b.eval(`window.__chess.R.error || ''`)}`);
+  ok(await waitFor(b, `!!(window.__chess.R?.sum && !window.__chess.R.job) || !!window.__chess.R?.error`, 400000) && !(await b.eval(`window.__chess.R.error`)), `full engine: downloaded and reviewed in ${((Date.now() - t2) / 1000).toFixed(1)} s ${await b.eval(`window.__chess.R.error || ''`)}`);
   ok((await b.text('#panel')).includes('Stockfish 19 Full'), 'summary says which engine was used');
   ok(await b.eval(`caches.open('engine-files').then(c => c.keys()).then(k => k.length === 1)`), 'full engine is kept on the device');
 }

@@ -1,6 +1,6 @@
 // Runs Stockfish on this device, in background workers. Several one-thread engines each take a position,
 // which is as quick as one big multi-threaded engine and needs no special server settings.
-import { ENGINES, LINES } from './config.js';
+import { ENGINES, LINES, LIVE } from './config.js';
 import { parseInfo } from './uci.js';
 
 const BIG_CACHE = 'engine-files';   // kept across app updates (see sw.js)
@@ -39,38 +39,64 @@ class Worker1 {
       for (const c of cmds) this.w.postMessage(c);
     });
   }
-  async start() {
+  async start(lines) {
     await this.ask(['uci'], 'uciok', { ms: 90000 });
-    await this.ask([`setoption name MultiPV value ${LINES}`, 'setoption name Hash value 32', 'isready'], 'readyok', { ms: 90000 });
+    await this.ask([`setoption name MultiPV value ${lines}`, 'setoption name Hash value 32', 'isready'], 'readyok', { ms: 90000 });
   }
 }
 
 /**
- * Work through every position in `todo`. Calls onResult(i, result) as each one finishes.
- * Returns { done: Promise, stop() }. Stopping rejects `done` with an error whose name is "AbortError".
+ * A team of engines for one game. work([{ i, think: [depth, ms] }], onResult) may be called several times; stop() ends it,
+ * and the running work() then rejects with an error whose name is "AbortError".
  */
-export function analyse({ engine, depth, startFen, ucis, todo, onResult, onDownload }) {
-  const e = ENGINES[engine], ctl = new AbortController(), ws = [];
-  let kill; const stopped = new Promise((_, rej) => { kill = () => rej(new DOMException('stopped', 'AbortError')); });
-  const end = () => ws.forEach(w => w.w.terminate());
-  const first = startFen.split(' ')[1], queue = [...todo];
-  const run = async () => {
-    const wasm = e.wasm && await bigEngine(e, onDownload, ctl.signal);
-    onDownload?.(null);
-    const n = Math.min(queue.length, e.workers(navigator.hardwareConcurrency || 2));
-    await Promise.all(Array.from({ length: n }, async () => {
+export function team({ engine, startFen, ucis, onDownload }) {
+  const e = ENGINES[engine], ctl = new AbortController(), ws = [], first = startFen.split(' ')[1];
+  let kill; const stopped = new Promise((_, rej) => { kill = () => rej(new DOMException('stopped', 'AbortError')); }); stopped.catch(() => {});
+  let wasm = null;
+  const run = async (todo, onResult) => {
+    if (e.wasm && !wasm) { wasm = await bigEngine(e, onDownload, ctl.signal); onDownload?.(null); }
+    const queue = [...todo], n = Math.min(queue.length, e.workers(navigator.hardwareConcurrency || 2));
+    await Promise.all(Array.from({ length: n }, async (_, k) => {
       if (ctl.signal.aborted) return;
-      const w = new Worker1(e.js, wasm); ws.push(w);
-      await w.start();
+      if (!ws[k]) { ws[k] = new Worker1(e.js, wasm); ws[k].ready = ws[k].start(LINES); }
+      await ws[k].ready;
       while (queue.length) {
-        const i = queue.shift(), r = { depth: 0, lines: [] }, turn = (first === 'w') === (i % 2 === 0) ? 'w' : 'b';
+        const { i, think: [depth, ms] } = queue.shift(), r = { depth: 0, lines: [] }, turn = (first === 'w') === (i % 2 === 0) ? 'w' : 'b';
         // the whole move list, not just the position, so the engine knows about repetitions
-        await w.ask([`position fen ${startFen}${i ? ' moves ' + ucis.slice(0, i).join(' ') : ''}`, `go depth ${depth}`], 'bestmove', { each: l => parseInfo(l, turn, r) });
+        // ucinewgame: forget the last position, so the same game always gets the same verdict
+        await ws[k].ask(['ucinewgame', `position fen ${startFen}${i ? ' moves ' + ucis.slice(0, i).join(' ') : ''}`, `go depth ${depth} movetime ${ms}`], 'bestmove', { each: l => parseInfo(l, turn, r) });
         if (!r.lines[0]) throw new Error('The engine gave no answer for one position. Try again.');
         onResult(i, r);
       }
     }));
   };
-  const work = run(); work.catch(() => {});
-  return { done: Promise.race([work, stopped]).finally(end), stop() { ctl.abort(); kill(); end(); } };
+  const end = () => ws.forEach(w => w.w.terminate());
+  return { work(todo, onResult) { const p = run(todo, onResult); p.catch(() => {}); return Promise.race([p, stopped]); }, stop() { ctl.abort(); kill(); end(); } };
+}
+
+/** The analysis board's engine: watch(fen, cb) keeps calling cb(result) as it sees deeper, until the next watch() or rest(). */
+export function liveEngine(onError) {
+  let w = null, kind = null, next = null, busy = false, cut = false;
+  const loop = async () => {
+    busy = true;
+    try {
+      while (next) {
+        const j = next; next = null;
+        if (!w || kind !== j.engine) { w?.w.terminate(); const e = ENGINES[j.engine]; w = new Worker1(e.js, e.wasm && await bigEngine(e)); kind = j.engine; await w.start(LIVE.lines); }
+        if (next) continue;   // the board moved on while the engine was starting
+        const r = { depth: 0, lines: [] }, turn = j.fen.split(' ')[1]; let sent = 0;
+        cut = false;
+        await w.ask([`position fen ${j.fen}`, `go depth ${LIVE.depth}`], 'bestmove', { each: l => {
+          if (next || !parseInfo(l, turn, r) || performance.now() - sent < 120 || r.depth < 6) return;
+          sent = performance.now(); j.cb(structuredClone(r));
+        } });
+        if (!cut && r.lines[0]) j.cb({ ...r, final: true });
+      }
+    } catch (e) { w?.w.terminate(); w = null; next = null; onError(e); } finally { busy = false; }
+  };
+  const halt = () => { cut = true; w?.w.postMessage('stop'); };
+  return {
+    watch(fen, engine, cb) { next = { fen, engine, cb }; if (busy) halt(); else loop(); },
+    rest() { next = null; if (busy) halt(); },
+  };
 }

@@ -3,7 +3,7 @@
 import { Chess } from '../vendor/chess.js';
 
 export const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
-export const PIECE = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+export const PIECE = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king', Q: 'new queen' };
 export const other = c => (c === 'w' ? 'b' : 'w');
 export const at = fen => new Chess(fen, { skipValidation: true });
 export const turnOf = fen => fen.split(' ')[1];
@@ -73,6 +73,7 @@ const count = fen => { const c = { w: {}, b: {} }; for (const x of fen.split(' '
 /**
  * What a line does to the material for `side`, measured where the captures have stopped (looks at most `max` moves in).
  * { net, lost: ['n'], won: ['p'], end } with equal trades already crossed out.
+ * A pawn that promotes counts as 'Q' (a new piece) in `won`, and in `theirNew` when the other side does it.
  */
 export function swing(fen, steps, side, max = 8) {
   let end = -1;
@@ -82,15 +83,17 @@ export function swing(fen, steps, side, max = 8) {
     if (calm) end = i;
   }
   if (end < 0) return { net: 0, lost: [], won: [], end: -1 };
-  const a = count(fen), b = count(steps[end].fen), lost = [], won = [];
-  for (const t of ['q', 'r', 'b', 'n', 'p']) {
-    const mine = (a[side][t] || 0) - (b[side][t] || 0), theirs = (a[other(side)][t] || 0) - (b[other(side)][t] || 0);
-    const d = mine - theirs;   // same piece on both sides = an even trade
-    for (let i = 0; i < Math.abs(d); i++) (d > 0 ? lost : won).push(t);
+  const lost = [], won = []; let theirNew = 0;
+  for (const m of steps.slice(0, end + 1)) {
+    if (m.captured) (m.color === side ? won : lost).push(m.captured);
+    if (m.promotion) { if (m.color === side) won.push('Q'); else theirNew++; }
   }
+  const total = (f, s) => Object.entries(count(f)[s]).reduce((n, [t, k]) => n + (t === 'k' ? 0 : VAL[t] * k), 0), lead = f => total(f, side) - total(f, other(side));
+  const net = lead(steps[end].fen) - lead(fen);
+  for (const t of ['q', 'r', 'b', 'n', 'p']) while (lost.includes(t) && won.includes(t)) { lost.splice(lost.indexOf(t), 1); won.splice(won.indexOf(t), 1); }   // even trades
   for (const [x, y] of [['b', 'n'], ['n', 'b']]) while (lost.includes(x) && won.includes(y)) { lost.splice(lost.indexOf(x), 1); won.splice(won.indexOf(y), 1); }
-  const sum = l => l.reduce((s, t) => s + VAL[t], 0);
-  return { net: sum(won) - sum(lost), lost, won, end };
+  const order = l => l.sort((a, b) => 'Qqrbnp'.indexOf(a) - 'Qqrbnp'.indexOf(b));
+  return { net, lost: order(lost), won: order(won), theirNew, end };
 }
 
 /* ---------- patterns ---------- */

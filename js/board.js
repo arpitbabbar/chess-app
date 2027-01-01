@@ -2,7 +2,7 @@
 import { LABELS } from './score.js';
 const NAMES = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 
-/** o = { fen, flip, last: { from, to }, label, arrows: [{ from, to, kind }] } */
+/** o = { fen, flip, last: { from, to }, label, arrows: [{ from, to, kind }], picked, dots: [squares] } */
 export function boardHtml(o) {
   const rows = o.fen.split(' ')[0].split('/').map(r => r.replace(/\d/g, d => '.'.repeat(+d)));
   const order = o.flip ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
@@ -11,7 +11,7 @@ export function boardHtml(o) {
     const sq = 'abcdefgh'[f] + (8 - r), x = rows[r][f], dark = (r + f) % 2;
     const hl = o.last && (o.last.from === sq || o.last.to === sq);
     const p = x !== '.' && (x === x.toUpperCase() ? 'w' : 'b') + x.toUpperCase();
-    h += `<div class="sq ${dark ? 'dark' : 'light'}${hl ? ' hl' + (o.label ? ' l-' + o.label : '') : ''}" data-sq="${sq}">`
+    h += `<div class="sq ${dark ? 'dark' : 'light'}${o.picked === sq ? ' picked' : ''}${o.dots?.includes(sq) ? (p ? ' take' : ' dot-to') : ''}${p && o.mover === p[0] ? ' mine' : ''}${hl ? ' hl' + (o.label ? ' l-' + o.label : '') : ''}" data-sq="${sq}">`
       + (fi === 0 ? `<i class="rank">${8 - r}</i>` : '') + (ri === 7 ? `<i class="file">${'abcdefgh'[f]}</i>` : '')
       + (p ? `<img src="vendor/pieces/${p}.svg" alt="${p[0] === 'w' ? 'white' : 'black'} ${NAMES[x.toLowerCase()]}" draggable="false">` : '')
       + (o.label && o.last?.to === sq ? `<b class="badge l-${o.label}" title="${LABELS[o.label].name}">${LABELS[o.label].mark}</b>` : '') + '</div>';

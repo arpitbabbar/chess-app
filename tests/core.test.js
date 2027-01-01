@@ -75,6 +75,11 @@ test('material over a line, even trades crossed out', () => {
   assert.equal(s.net, 0); assert.deepEqual(s.lost, []);
   assert.equal(haul(['n', 'p', 'p']), 'a knight and two pawns'); assert.match(trade(['r'], ['n']), /the exchange/);
 });
+test('a promotion is a new queen, not a queen the other side lost', () => {
+  const fen = 'r3k3/1P5p/8/8/8/8/8/4K3 b - - 0 1', s = swing(fen, playLine(fen, ['h7h6', 'b7a8q']), 'b');
+  assert.deepEqual(s.lost, ['r']); assert.equal(s.theirNew, 1); assert.equal(s.net, -13);
+  const w = swing('4k3/1P6/8/8/8/8/8/4K3 w - - 0 1', playLine('4k3/1P6/8/8/8/8/8/4K3 w - - 0 1', ['b7b8q', 'e8e7']), 'w'); assert.equal(haul(w.won), 'a new queen');
+});
 const pattern = (fen, ...line) => motif(fen, playLine(fen, line));
 test('tactics are only named when the line proves them', () => {
   const fork = 'r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1';
