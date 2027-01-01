@@ -22,6 +22,28 @@ await b.goto(BASE);
 await waitFor(b, `!!document.querySelector('#pgn')`);
 await b.shot(SHOTS + '01-home.png');
 
+// games from chess.com. Their site is played by a stand-in here, so the test never depends on a real person's games.
+const game = (n, pgn, w, l) => ({ url: 'https://www.chess.com/game/live/9000000' + n, pgn, end_time: Math.floor(Date.now() / 1000) - n * 4000, time_class: 'rapid', rules: 'chess', eco: 'https://www.chess.com/openings/Italian-Game', white: { username: 'Asha', rating: 812, result: w }, black: { username: 'Ravi', rating: 790 + n, result: l } });
+const months = { '2026/12': Array.from({ length: 12 }, (_, i) => game(12 - i, CLUB.replace('0-1"]', `0-1"]\n[Round "${12 - i}"]`), i % 3 ? 'win' : 'resigned', i % 3 ? 'resigned' : 'win')) };
+await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = window.fetch, months = ${JSON.stringify(months)}; window.asked = [];
+  window.fetch = async (u, o) => { u = String(u.url || u); if (!u.startsWith('https://api.chess.com/')) return real(u, o); window.asked.push(u); await new Promise(r => setTimeout(r, 300));
+    if (u.includes('/nobody/')) return new Response('{}', { status: 404 }); if (u.endsWith('/archives')) return Response.json({ archives: ['https://api.chess.com/pub/player/ravi/games/2026/12'] }); return Response.json({ games: months[u.slice(-7)] }); }; }` });
+await b.goto(BASE);
+ok(await b.eval(`window.asked.length === 0`), 'chess.com is not contacted before you type a username');
+await b.type('#cc', 'nobody'); await b.click('[data-action="connect"]'); await sleep(500);
+ok(/no chess.com player called “nobody”/.test(await b.text('#mine')), 'an unknown username gets a readable message');
+await b.type('#cc', 'ravi'); await b.click('[data-action="connect"]');
+ok(await waitFor(b, `document.querySelectorAll('.pick[data-i]').length === 8`, 5000), 'typing a username lists the recent games');
+ok(/Asha\s+812[\s\S]*(Lost|Won)/.test(await b.text('.pick')), 'each shows the opponent and the result'); await b.shot(SHOTS + '00-chesscom.png');
+await b.click('[data-action="older"]'); ok(await b.eval(`document.querySelectorAll('.pick[data-i]').length`) === 12, 'older games can be shown');
+await b.click('.pick'); ok(await waitFor(b, `!!window.__chess.R?.sum && !window.__chess.R.job`, 60000), 'tapping a game reviews it');
+ok(await b.eval('window.__chess.R.flip') === true, 'the board faces your side');
+await b.click('[data-action="home"]'); ok(await b.eval(`!!document.querySelector('.pick .seen')`), 'reviewed games show your accuracy in the list');
+await b.click('.pick'); ok(await b.eval(`JSON.parse(localStorage['chess-games']).length`) === 1, 'the same game is not reviewed twice');
+await b.goto(BASE); ok(await waitFor(b, `document.querySelectorAll('.pick[data-i]').length === 8`, 5000), 'the username is remembered');
+await b.click('[data-action="disconnect"]'); ok(await b.eval(`!!document.querySelector('#cc') && !JSON.parse(localStorage['chess-settings']).chesscom`), 'and can be changed');
+await b.click('[data-action="remove"]');
+
 // a bad paste
 await b.type('#pgn', 'not a chess game');
 await b.click('[data-action="start"]');
@@ -31,7 +53,7 @@ ok(await b.eval(`document.querySelector('#pgn').value === 'not a chess game'`), 
 // the main button: paste straight from the clipboard
 await b.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
 await b.goto(BASE); await b.send('Page.bringToFront'); await b.send('Emulation.setFocusEmulationEnabled', { enabled: true }); await b.eval(`navigator.clipboard.writeText('1. d4 d5 2. c4')`); await b.click('[data-action="paste"]');
-ok(await waitFor(b, `window.__chess.R?.game.moves.length === 3`, 5000), 'Paste my game starts the review in one tap');
+ok(await waitFor(b, `window.__chess.R?.game.moves.length === 3`, 5000), 'Paste a game starts the review in one tap');
 await b.goto(BASE); await b.click('[data-action="remove"]');
 // a real game, default settings
 await b.type('#pgn', CLUB);

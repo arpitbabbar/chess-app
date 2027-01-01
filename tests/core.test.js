@@ -132,3 +132,25 @@ test('a raw chess.com analysis export: wrapped comments, side lines, marks', () 
   const g = readGame('[Event "Live Chess"]\n[CurrentPosition "7r/Q4pp1/1p2pk2/8/P2P2P1/2P1qPr1/1P3R2/5RK1 w - - 1 29"]\n[WhiteTitle ""]\n\n1. e4 {[%clk 0:03:02][%timestamp 1]} 1... d5 {[%clk 0:03:02][%timestamp 1]} 2.\nexd5 {[%clk 0:03:00.1][%timestamp 39]} 2... Qxd5 $6 {[%clk 0:03:03.4][%timestamp\n6]} 3. Nc3 (3. Nf3 $9) (3. d4) 3... Qe6+ {[%clk\n0:03:04.9][%timestamp 5]} 0-1');
   assert.deepEqual(g.moves.map(m => m.san), ['e4', 'd5', 'exd5', 'Qxd5', 'Nc3', 'Qe6+']);
 });
+
+const { brief, cleanName, gameNo, recent } = await import('../js/chesscom.js');
+const cc = (n, o = {}) => ({ url: `https://www.chess.com/game/live/10000${n}`, pgn: '[White "Asha"]\n\n1. e4 e5 1-0', end_time: n, time_class: 'blitz', rules: 'chess', eco: 'https://www.chess.com/openings/Pirc-Defense-Modern-Defense-2...Nf6', white: { username: 'Asha', rating: 900, result: 'win' }, black: { username: 'Ravi', rating: 950, result: 'resigned' }, ...o });
+test('chess.com: usernames, profile links, game numbers', () => {
+  assert.equal(cleanName(' @Asha_1 '), 'Asha_1'); assert.equal(cleanName('https://www.chess.com/member/asha-1/?x=1'), 'asha-1'); assert.equal(cleanName('two words'), null); assert.equal(cleanName(''), null);
+  assert.equal(gameNo('https://www.chess.com/analysis/game/live/191284085500/review?move=21'), gameNo('https://www.chess.com/game/live/191284085500'));
+});
+test('chess.com: a game from your side', () => {
+  const g = brief(cc(1), 'RAVI'); assert.deepEqual([g.side, g.foe, g.rating, g.outcome, g.opening], ['b', 'Asha', 900, 'lost', 'Pirc Defense Modern Defense']);
+  assert.equal(brief(cc(1, { white: { username: 'Asha', result: 'repetition' } }), 'asha').outcome, 'draw');
+});
+test('chess.com: newest first, goes back month by month, skips variants, readable errors', async () => {
+  const real = globalThis.fetch, asked = [];
+  const pages = { archives: { archives: ['m1', 'm2', 'm3'] }, m3: { games: [cc(30), cc(31), cc(32, { rules: 'chess960' })] }, m2: { games: [cc(20)] }, m1: { games: [cc(10)] } };
+  try {
+    globalThis.fetch = async u => { const k = u.split('/').pop(); asked.push(k); return { ok: true, status: 200, json: async () => pages[k] }; };
+    const a = await recent('Asha', null, 3); assert.deepEqual(a.games.map(g => g.at / 1000), [31, 30, 20]); assert.deepEqual(a.older, ['m1']); assert.deepEqual(asked, ['archives', 'm3', 'm2']);
+    const b = await recent('Asha', a.older, 3); assert.equal(b.games.length, 1); assert.deepEqual(b.older, []);
+    globalThis.fetch = async () => ({ ok: false, status: 404 }); await assert.rejects(recent('nobody'), /no chess.com player called “nobody”/);
+    globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); }; await assert.rejects(recent('x1'), /didn’t answer|offline/);
+  } finally { globalThis.fetch = real; }
+});

@@ -8,6 +8,7 @@ import { BAD, LABELS, explainMove, finished, judge, lookAgain, markMoves, summar
 import { scoreText, winAt } from './score.js';
 import { at, playLine } from './tactics.js';
 import { boardHtml, slide } from './board.js';
+import { cleanName, gameNo, recent } from './chesscom.js';
 
 const SAMPLE = `[Event "A night at the opera, Paris 1858"]\n[White "Paul Morphy"]\n[Black "Duke Karl and Count Isouard"]\n[Date "1858.11.02"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
 let draft = '', problem = '', bigReady = false, openings = null;
@@ -39,19 +40,50 @@ function gameRow(g) {
   return `<div class="game-row"><button class="open" data-action="open" data-id="${g.id}"><span class="ps">${line('w')}${line('b')}<small class="ellipsis">${[g.opening, g.headers.Date?.replace(/\./g, '-')].filter(Boolean).map(esc).join(' · ')}</small></span>${acc}</button>
     <button class="icon-btn quiet" data-action="remove" data-id="${g.id}" aria-label="Remove this game">${icon('trash-2')}</button></div>`;
 }
+/* ---------- your chess.com games ---------- */
+let C = { games: [], older: null, shown: 8, at: 0, loading: false, error: '' };
+const ago = t => { const m = (Date.now() - t) / 60000; return m < 2 ? 'just now' : m < 60 ? `${Math.round(m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 2880 ? 'yesterday' : m < 10080 ? `${Math.floor(m / 1440)} days ago` : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); };
+const reviewed = url => { const n = gameNo(url); return n && games().find(g => (g.src || g.headers.Link) && gameNo(g.src || g.headers.Link) === n); };
+async function loadGames(more = false) {
+  const name = settings.chesscom; if (!name || C.loading) return;
+  const c = C; c.loading = true; c.error = ''; paintMine();
+  try {
+    const got = await recent(name, more ? c.older : null);
+    if (C !== c) return;   // the username changed meanwhile
+    c.games = more ? [...c.games, ...got.games] : got.games; c.older = got.older; c.at = Date.now(); c.loaded = true;
+  } catch (e) { c.error = e.message; if (!c.loaded && /no chess.com player/.test(e.message)) { c.typed = name; setSetting('chesscom', ''); } }
+  c.loading = false; if (C === c) paintMine();
+}
+const freshen = () => { if (!R && settings.chesscom && Date.now() - C.at > 60000) loadGames(); };
+function mineHtml() {
+  const name = settings.chesscom;
+  if (!name) return `<h2>See what really happened in your game</h2><p>Every move checked and explained in plain words.</p>
+    <label class="who" for="cc">Your chess.com username</label>
+    <div class="ask"><input id="cc" value="${esc(C.typed || '')}" autocapitalize="off" autocomplete="username" spellcheck="false" enterkeyhint="go" placeholder="Username"><button class="btn primary" data-action="connect">Find my games</button></div>
+    ${C.error ? `<p class="err" role="alert">${esc(C.error)}</p>` : ''}`;
+  const rows = C.games.slice(0, C.shown).map((g, i) => {
+    const old = reviewed(g.url), acc = old?.acc?.[g.side];
+    return `<button class="pick" data-action="pick" data-i="${i}"><i class="dot ${g.side}" title="You played ${g.side === 'w' ? 'White' : 'Black'}"></i><span class="ps"><span class="p"><span class="ellipsis">${esc(g.foe)}</span><small>${g.rating || ''}</small></span><small class="ellipsis">${[ago(g.at), g.pace, g.opening].filter(Boolean).map(esc).join(' · ')}</small></span>${acc != null ? `<span class="seen" title="Your accuracy">${Math.round(acc)}</span>` : ''}<b class="out ${g.outcome}">${{ won: 'Won', lost: 'Lost', draw: 'Draw' }[g.outcome]}</b></button>`;
+  }).join('');
+  return `<h2>Which game shall we look at?</h2><p class="conn"><span class="ellipsis">${esc(name)} on chess.com</span><button data-action="reload" aria-label="Check for new games">${C.loading ? '<span class="spinner"></span>' : icon('refresh-cw')}</button><button data-action="disconnect">Change</button></p>
+    ${C.error ? `<p class="err" role="alert">${esc(C.error)}</p>` : ''}
+    <div class="picks">${rows || (C.loading ? '<div class="pick ghost"></div>'.repeat(5) : C.error ? '' : '<p class="muted">No games there yet. Play one and come back.</p>')}</div>
+    ${C.games.length > C.shown || C.older?.length ? `<button class="btn block" data-action="older" ${C.loading ? 'disabled' : ''}>Show older games</button>` : ''}`;
+}
+function paintMine() { const el = $('#mine'); if (!el) return; const typing = document.activeElement?.id === 'cc'; el.innerHTML = mineHtml(); if (typing) $('#cc')?.focus(); }
+
 function home() {
   const rows = games().map(gameRow).join('');
   return `<div class="home"><header class="home-head"><h1>${APP_NAME}</h1><button class="icon-btn" data-action="settings" aria-label="Settings">${icon('settings')}</button></header>
-    <section class="hero"><h2>See what really happened in your game</h2><p>Every move checked and explained in plain words.</p>
-      <button class="btn primary big" data-action="paste">${icon('clipboard-paste')} Paste my game</button>
-      <div class="or"><span>or put the PGN here</span></div>
-      <textarea id="pgn" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Game PGN" placeholder="1. e4 e5 2. Nf3 Nc6 …">${esc(draft)}</textarea>
-      <p class="err" role="alert" ${problem ? '' : 'hidden'}>${esc(problem)}</p>
-      <button class="btn block" data-action="start" id="go" ${draft.trim() ? '' : 'hidden'}>Review this game ${icon('arrow-right')}</button>
-      <details><summary>How do I copy a game?</summary><p><b>chess.com:</b> open the game, tap Share, choose PGN, copy.<br><b>Lichess:</b> open the game, scroll to “FEN &amp; PGN”, copy the PGN.</p></details></section>
-    <section class="rest"><div class="tiles"><button data-action="free">${icon('sparkles')}<span><b>Analysis board</b><small>Try any moves</small></span></button><button data-action="sample">${icon('zap')}<span><b>Famous game</b><small>Morphy, 1858</small></span></button></div>
-      ${rows ? `<h3>Your games</h3><div class="list">${rows}</div>` : ''}
-      <p class="foot">${icon('shield-check')} Runs on this device. Your games aren’t uploaded.</p></section></div>`;
+    <section class="hero"><div id="mine">${mineHtml()}</div></section>
+    <section class="rest"><div class="tiles"><button data-action="paste">${icon('clipboard-paste')}<span><b>Paste a game</b><small>Any PGN</small></span></button><button data-action="free">${icon('sparkles')}<span><b>Analysis board</b><small>Try any moves</small></span></button></div>
+      <details id="hand" ${problem || draft ? 'open' : ''}><summary>Type or paste a PGN by hand</summary>
+        <textarea id="pgn" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Game PGN" placeholder="1. e4 e5 2. Nf3 Nc6 …">${esc(draft)}</textarea>
+        <p class="err" role="alert" ${problem ? '' : 'hidden'}>${esc(problem)}</p>
+        <button class="btn block" data-action="start" id="go" ${draft.trim() ? '' : 'hidden'}>Review this game ${icon('arrow-right')}</button>
+        <p><b>chess.com:</b> open the game, tap Share, choose PGN, copy.<br><b>Lichess:</b> open the game, scroll to “FEN &amp; PGN”, copy the PGN.</p></details>
+      ${rows ? `<h3>Reviewed</h3><div class="list">${rows}</div>` : ''}
+      <p class="foot">${icon('shield-check')}<span>Reviews run on this device and stay here. <button class="link" data-action="sample">Try a famous game</button></span></p></section></div>`;
 }
 
 /* ================= the open review ================= */
@@ -62,7 +94,7 @@ async function openReview(id) {
   const rec = game(id); if (!rec) { location.hash = ''; return; }
   if (R) R.job?.stop();
   if (rec.v !== REVIEW) delete rec.results;   // reviewed with an older method: do it again
-  const g = readGame(rec.pgn), me = settings.me.map(n => n.toLowerCase());
+  const g = readGame(rec.pgn), me = [...settings.me, settings.chesscom].filter(Boolean).map(n => n.toLowerCase());
   const mine = { w: me.includes((rec.headers.White || '').toLowerCase()), b: me.includes((rec.headers.Black || '').toLowerCase()) };
   R = { id, rec, game: g, op: { upto: 0 }, results: rec.results ? [...rec.results] : [], marks: [], known: [], says: [], ply: 0, tab: 'report', line: null, flip: mine.b && !mine.w, more: false };
   const mineR = R; R.op = opening(g, await loadOpenings());
@@ -339,29 +371,39 @@ function openFree() {
 function render() {
   const app = $('#app'), id = location.hash === '#/board' ? 'board' : /^#\/game\/(.+)$/.exec(location.hash)?.[1];
   boardFen = null;
-  if (!id) { if (R) { R.job?.stop(); R = null; live.rest(); } app.innerHTML = home(); return; }
+  if (!id) { if (R) { R.job?.stop(); R = null; live.rest(); } app.innerHTML = home(); freshen(); return; }
   if (id === 'board' && !isOpen(id)) { openFree(); app.innerHTML = review(); paint(); watch(); return; }
   if (!isOpen(id)) { live.rest(); openReview(id).catch(e => { console.error(e); toast(e.message); }); return; }
   app.innerHTML = review(); paint();
 }
-function start(pgn) {
+function start(pgn, src) {
   let g; try { g = readGame(pgn); } catch (e) { problem = e.message; draft = pgn; render(); return; }
   problem = ''; draft = '';
-  const same = games().find(x => x.pgn === g.pgn);   // the same game again: open it instead of keeping two
+  const same = games().find(x => x.pgn === g.pgn) || reviewed(src || g.headers.Link);   // the same game again: open it instead of keeping two
   const id = same?.id || Date.now().toString(36);
-  if (!same) putGame({ id, pgn: g.pgn, headers: g.headers, at: Date.now() });
+  if (!same) putGame({ id, pgn: g.pgn, headers: g.headers, at: Date.now(), src });
   location.hash = `#/game/${id}`;
 }
 const settingsHtml = () => `<h2>Settings</h2>${engineOptions()}${R && !R.free ? `<button class="btn primary block" data-action="rerun">${icon('refresh-cw')} Review this game again</button>` : ''}
   <div class="opt"><p>Look</p>${seg('theme', { auto: 'Auto', dark: 'Dark', light: 'Light' })}</div>
-  <label class="field">Your username, so the board faces your side<input id="me" value="${esc(settings.me.join(', '))}" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Your chess.com name"></label>
+  <label class="field">Other usernames you play under, so the board faces your side<input id="me" value="${esc(settings.me.join(', '))}" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="For example your Lichess name"></label>
   <p class="foot">${APP_NAME} ${APP_VERSION} · <a href="privacy.html">Privacy</a> · <a href="https://github.com/arpitbabbar/chess-app" target="_blank" rel="noopener">Source code (GPL-3.0)</a></p>`;
 
 const actions = {
   paste: async () => {
-    let t; try { t = await navigator.clipboard.readText(); } catch (e) { $('#pgn').focus(); toast('Press and hold in the box below, then choose Paste'); return; }
+    let t; try { t = await navigator.clipboard.readText(); } catch (e) { $('#hand').open = true; $('#pgn').focus(); toast('Press and hold in the box, then choose Paste'); return; }
     if (t.trim()) start(t); else toast('Nothing copied yet. Copy the PGN first.');
   },
+  connect: () => {
+    const name = cleanName($('#cc').value);
+    C = { games: [], older: null, shown: 8, at: 0, loading: false, error: name ? '' : 'Type your chess.com username, like in your profile link.', typed: $('#cc').value };
+    if (!name) { paintMine(); return; }
+    setSetting('chesscom', name); loadGames();
+  },
+  disconnect: () => { C = { games: [], older: null, shown: 8, at: 0, loading: false, error: '', typed: settings.chesscom }; setSetting('chesscom', ''); paintMine(); $('#cc').focus(); $('#cc').select(); },
+  reload: () => { loadGames(); },
+  older: () => { C.shown += 8; if (C.games.length < C.shown && C.older?.length) loadGames(true); else paintMine(); },
+  pick: el => { const g = C.games[el.dataset.i]; start(g.pgn, g.url); },
   sample: () => start(SAMPLE),
   start: () => start($('#pgn').value),
   free: () => { location.hash = '#/board'; },
@@ -407,9 +449,11 @@ document.addEventListener('pointermove', ev => {
   const m = R.game.moves[p - 1]; tip.textContent = `${m ? `${dots(m)} ${m.san}` : 'Start'} · White ${Math.round(winAt(r) * 100)}%`;
   tip.style.left = `${Math.max(18, Math.min(82, (p / R.game.moves.length) * 100))}%`;
 });
-document.addEventListener('input', ev => { if (ev.target.id === 'pgn') { $('#go').hidden = !ev.target.value.trim(); if (problem) { problem = ''; $('.hero .err').hidden = true; } } });
+document.addEventListener('input', ev => { if (ev.target.id === 'pgn') { draft = ev.target.value; $('#go').hidden = !ev.target.value.trim(); if (problem) { problem = ''; $('#hand .err').hidden = true; } } });
 document.addEventListener('change', ev => { if (ev.target.id === 'me') setSetting('me', ev.target.value.split(',').map(s => s.trim()).filter(Boolean)); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) freshen(); });   // back from a game on chess.com: show it
 document.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && ev.target.id === 'cc') { actions.connect(); return; }
   if (ev.key === 'Escape') { if (sheetOpen()) closeSheet(); else if (R?.line && !R.free) closeLine(); return; }
   if (!R || sheetOpen() || !$('#board') || /INPUT|TEXTAREA/.test(ev.target.tagName) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const f = { ArrowRight: actions.next, ArrowLeft: actions.prev, Home: actions.first, End: actions.last, ArrowDown: R.line ? null : actions.moment }[ev.key];

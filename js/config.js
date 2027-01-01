@@ -1,6 +1,6 @@
 // App settings you may need to change. Nothing secret lives here.
 export const APP_NAME = 'Chess Review';   // working name: change it here (and in index.html, manifest.json)
-export const APP_VERSION = '0.3.0';       // bump together with CACHE in sw.js
+export const APP_VERSION = '0.4.0';       // bump together with CACHE in sw.js
 
 export const ENGINES = {
   lite: {
