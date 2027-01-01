@@ -6,7 +6,7 @@ Type your chess.com username and pick a game, or paste any PGN. Get every move l
   what, what it costs in the end. When nothing concrete can be proved, it says the damage is positional instead of inventing a reason.
 - **The better move, and why**, plus how the opponent punishes the mistake. Every line can be stepped through on the board.
 - **Analysis board.** Move any piece from any position in the game (or from an empty board): a live engine shows the three best lines, and your own
-  moves get labelled and explained too.
+  moves get labelled and explained too. With Auto-reply on, the other side answers with its best move.
 - **Moments that decided the game**, accuracy for both sides, a winning-chances graph, the opening's name.
 - **Stockfish 19 on your own device.** Lite (2 MB) by default; the full engine (95 MB, one download) if you want it. No account, and reviews never leave the device.
 - Works offline once opened, installs to the home screen, keeps your games in the browser.

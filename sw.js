@@ -1,5 +1,5 @@
 // Lets the app open without internet. Always asks the network first so updates show up at once.
-const CACHE = 'chess-v5';   // bump together with APP_VERSION in js/config.js
+const CACHE = 'chess-v6';   // bump together with APP_VERSION in js/config.js
 const KEEP = [CACHE, 'engine-files'];   // engine-files = the big optional engine, kept across updates (js/engine.js)
 const PIECES = ['wK', 'wQ', 'wR', 'wB', 'wN', 'wP', 'bK', 'bQ', 'bR', 'bB', 'bN', 'bP'].map(p => `./vendor/pieces/${p}.svg`);
 const FILES = ['./', './index.html', './styles.css', './manifest.json', './privacy.html', './icon.svg', './icon-180.png', './icon-192.png', './icon-512.png', './data/openings.json',

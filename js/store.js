@@ -1,7 +1,7 @@
 // Games and settings, kept on this device only.
 const GAMES = 'chess-games', SET = 'chess-settings';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
-export const settings = { engine: 'lite', depth: 'normal', theme: 'auto', me: [], ...read(SET, {}) };
+export const settings = { engine: 'lite', depth: 'normal', theme: 'auto', board: 'slate', reply: false, me: [], ...read(SET, {}) };
 export function setSetting(k, v) { settings[k] = v; try { localStorage.setItem(SET, JSON.stringify(settings)); } catch (e) { /* full or private window */ } }
 
 let list = read(GAMES, []);

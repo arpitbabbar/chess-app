@@ -13,7 +13,7 @@ import { cleanName, gameNo, recent } from './chesscom.js';
 const SAMPLE = `[Event "A night at the opera, Paris 1858"]\n[White "Paul Morphy"]\n[Black "Duke Karl and Count Isouard"]\n[Date "1858.11.02"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
 let draft = '', problem = '', bigReady = false, openings = null;
 const loadOpenings = async () => (openings ||= await (await fetch('data/openings.json')).json().catch(() => ({ names: {}, book: [] })));
-const applyTheme = () => { const t = settings.theme; if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; };
+const applyTheme = () => { document.documentElement.dataset.board = settings.board; const t = settings.theme; if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; };
 const wide = matchMedia('(min-width: 700px) and (min-aspect-ratio: 1/1)');   // board and panel side by side
 
 /* ---------- small pieces of text ---------- */
@@ -246,7 +246,23 @@ function playMove(uci) {
   tryOut();
   const l = R.line, s = playLine(lineFen(), [uci])[0]; if (!s) return;
   if (l.steps[l.i + 1]?.uci !== uci) l.steps = [...l.steps.slice(0, l.i + 1), s];
-  l.i++; paint(); watch();
+  l.i++; paint(); watch(); autoReply();
+}
+/** With Auto-reply on: once the engine has had a proper look, the other side answers your move with its best one. */
+let replyTimer = 0;
+function autoReply() {
+  clearTimeout(replyTimer);
+  if (!settings.reply || !R?.line?.mine || R.line.i < 0) return;
+  const me = R, fen = lineFen(), t0 = performance.now(); R.waiting = fen;
+  const look = () => {
+    if (R !== me || !R.line?.mine || lineFen() !== fen || !settings.reply) return;   // you moved on
+    const r = seen.get(fen); if (r?.over) { R.waiting = null; return; }
+    const ready = r && (r.final || r.depth >= 16 || (r.depth >= 10 && performance.now() - t0 > 1500));
+    if (!ready || drag || R.picked) { replyTimer = setTimeout(look, 120); return; }
+    const l = R.line, s = playLine(fen, r.lines[0].pv.slice(0, 1))[0];
+    R.waiting = null; l.steps = [...l.steps.slice(0, l.i + 1), { ...s, auto: true }]; l.i++; paint(); watch();
+  };
+  replyTimer = setTimeout(look, 450);   // let your own move land first
 }
 let sheetAt = -1e9;   // on a phone, the tap that opens the promotion sheet also "clicks" it: ignore that one
 async function movePiece(from, to) {
@@ -258,13 +274,15 @@ async function movePiece(from, to) {
   return true;
 }
 function analyseHtml() {
-  const l = R.line, fen = lineFen(), r = seen.get(fen), s = l.steps[l.i], j = s ? verdict(l.i) : null;
+  const l = R.line, fen = lineFen(), r = seen.get(fen), now = l.steps[l.i];
+  const mine = now?.auto && l.i > 0 ? l.i - 1 : l.i, s = l.steps[mine], j = s ? verdict(mine) : null;   // after an automatic reply, keep talking about your move
   let no = +l.baseFen.split(' ')[5], moves = '';
   l.steps.forEach((x, i) => { if (x.color === 'w') moves += `<span>${no}.</span>`; else if (!i) moves += `<span>${no}…</span>`; moves += `<button data-action="try-go" data-i="${i}" class="${i === l.i ? 'on' : ''}">${x.judged ? badge(x.judged.label) : ''}${mv(x.san)}</button>`; if (x.color === 'b') no++; });
   const top = !r ? '<p class="muted"><span class="spinner"></span> Looking…</p>' : r.over ? `<p>${r.over === 'mate' ? 'Checkmate.' : 'It’s a draw.'}</p>`
     : r.lines.map(x => `<div class="row"><b class="score ${(x.mate ?? x.cp) < 0 ? 'neg' : ''}">${scoreText(x)}</b>${lineHtml(fen, playLine(fen, x.pv), 'Engine line', 9)}</div>`).join('');
   const acts = j ? `<div class="acts">${j.better && (BAD.has(j.label) || j.label === 'good') ? `<button class="act best" data-action="instead" data-uci="${j.better.steps[0].uci}">${icon('circle-check')} <span>Play ${fig(j.better.san)} instead</span></button>` : ''}${j.why.length > 1 ? `<button class="act" data-action="more" aria-expanded="${R.more}">${R.more ? 'Less' : 'Why?'}</button>` : ''}</div>` : '';
-  return `${s ? coach(`${fig(s.san)} ${j ? `is ${AN[j.label]}` : ''}`, j?.label, r ? scoreText(r) : '', j, j ? acts + whyHtml(j, '') : '') : `<article class="coach"><header><h2>Your move</h2></header><p class="short">Move any piece, for either side. You’ll see at once if the idea works.</p></article>`}
+  return `${s ? coach(`${fig(s.san)} ${j ? `is ${AN[j.label]}` : ''}`, j?.label, r ? scoreText(r) : '', j, j ? acts + whyHtml(j, '') : '') : `<article class="coach"><header><h2>Your move</h2></header><p class="short">${settings.reply ? 'Make a move. The other side will answer with its best one.' : 'Move any piece, for either side. You’ll see at once if the idea works.'}</p></article>`}
+    ${now?.auto && mine !== l.i ? `<p class="replied"><span>${now.color === 'w' ? 'White' : 'Black'} replied <b>${fig(now.san)}</b>. Your turn.</span></p>` : R.waiting === fen && settings.reply ? `<p class="replied"><span class="spinner"></span>${fen.split(' ')[1] === 'w' ? 'White' : 'Black'} is thinking…</p>` : ''}
     ${moves ? `<div class="mine-line"><div class="line">${moves}</div><button class="act" data-action="clear">Clear</button></div>` : ''}
     <div class="tops"><h4>Best moves now <small>${r && !r.over ? `depth ${r.depth}` : ''}</small></h4>${top}</div>`;
 }
@@ -276,7 +294,7 @@ function boardState() {
   const fen = fenNow(), o = { fen, flip: R.flip, mover: fen.split(' ')[1], picked: R.picked, dots: R.picked ? [...new Set(at(fen).moves({ square: R.picked, verbose: true }).map(m => m.to))] : null };
   const arrow = u => (u ? [{ from: u.slice(0, 2), to: u.slice(2, 4), kind: 'best' }] : []);
   if (R.line) {
-    const l = R.line, j = l.mine && l.i >= 0 ? verdict(l.i) : null;
+    const l = R.line, j = l.mine && l.i >= 0 && !l.steps[l.i].auto ? verdict(l.i) : null;
     return { ...o, last: l.i >= 0 ? l.steps[l.i] : l.last, label: j?.label, arrows: l.mine ? arrow(seen.get(fen)?.lines?.[0].pv[0]) : [] };
   }
   const i = R.ply - 1, k = R.marks[i];
@@ -306,7 +324,7 @@ function controlsHtml() {
   if (R.tab === 'report') return `<button class="btn primary big" data-action="begin" ${R.marks.length ? '' : 'disabled'}>Start review ${icon('arrow-right')}</button>`;
   const b = (a, ic, label) => `<button data-action="${a}" aria-label="${label}" title="${label}">${icon(ic)}</button>`;
   return b('first', 'chevrons-left', 'Start') + b('prev', 'chevron-left', 'Previous move') + `<button class="next" data-action="next" aria-label="Next move">${icon('chevron-right')}</button>` + b('last', 'chevrons-right', 'End')
-    + (R.tab === 'review' ? `<button class="moment" data-action="moment">${icon('zap')} Key move</button>` : '');
+    + (R.tab === 'review' ? `<button class="moment" data-action="moment">${icon('zap')} Key move</button>` : `<button class="moment reply" data-action="reply" role="switch" aria-checked="${!!settings.reply}" title="The other side answers your moves with its best move"><i></i>Auto-reply</button>`);
 }
 const TABS = { report: 'Report', review: 'Review', analyse: 'Analyse' };
 function review() {
@@ -384,7 +402,9 @@ function start(pgn, src) {
   if (!same) putGame({ id, pgn: g.pgn, headers: g.headers, at: Date.now(), src });
   location.hash = `#/game/${id}`;
 }
-const settingsHtml = () => `<h2>Settings</h2>${engineOptions()}${R && !R.free ? `<button class="btn primary block" data-action="rerun">${icon('refresh-cw')} Review this game again</button>` : ''}
+const BOARDS = { slate: 'Slate', green: 'Green', brown: 'Brown', blue: 'Blue', purple: 'Purple', grey: 'Grey' };
+const boardOptions = () => `<div class="opt"><p>Board colour</p><div class="swatches" role="group">${Object.entries(BOARDS).map(([k, v]) => `<button data-action="set" data-key="board" data-value="${k}" data-board="${k}" aria-pressed="${settings.board === k}" class="${settings.board === k ? 'active' : ''}"><i><b></b><b></b><b></b><b></b></i>${v}</button>`).join('')}</div></div>`;
+const settingsHtml = () => `<h2>Settings</h2>${boardOptions()}${engineOptions()}${R && !R.free ? `<button class="btn primary block" data-action="rerun">${icon('refresh-cw')} Review this game again</button>` : ''}
   <div class="opt"><p>Look</p>${seg('theme', { auto: 'Auto', dark: 'Dark', light: 'Light' })}</div>
   <label class="field">Other usernames you play under, so the board faces your side<input id="me" value="${esc(settings.me.join(', '))}" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="For example your Lichess name"></label>
   <p class="foot">${APP_NAME} ${APP_VERSION} · <a href="privacy.html">Privacy</a> · <a href="https://github.com/arpitbabbar/chess-app" target="_blank" rel="noopener">Source code (GPL-3.0)</a></p>`;
@@ -417,7 +437,13 @@ const actions = {
   begin: () => { const first = R.op.upto; go(R.ply || Math.max(1, Math.min(first + 1, R.game.moves.length))); },   // skip the known opening moves
   more: () => { R.more = !R.more; if (R.line?.mine) paintTry(); else paintPanel(); },
   demo: el => { const e = say(R.ply - 1), better = el.dataset.what === 'better'; R.line = better ? { baseFen: R.game.fens[R.ply - 1], steps: e.better.steps.slice(0, 10), title: `If ${e.better.san}`, i: 0 } : { baseFen: R.game.fens[R.ply], steps: e.next.steps.slice(0, 10), title: e.next.title, i: 0 }; paint(); },
-  instead: el => { R.line.i--; playMove(el.dataset.uci); },
+  instead: el => { const l = R.line; l.i -= l.steps[l.i].auto && l.i > 0 ? 2 : 1; playMove(el.dataset.uci); },
+  reply: () => {
+    setSetting('reply', !settings.reply); clearTimeout(replyTimer); R.waiting = null;
+    toast(settings.reply ? 'Auto-reply on: make a move' : 'Auto-reply off: you move both sides');
+    const l = R.line; if (settings.reply && l.i >= 0 && l.i === l.steps.length - 1 && !l.steps[l.i].auto) autoReply();   // your move is waiting for an answer
+    paint();
+  },
   clear: () => { R.line.steps = []; R.line.i = -1; paint(); watch(); },
   'try-go': el => { R.line.i = +el.dataset.i; R.picked = null; paint(); watch(); },
   promote: el => { closeSheet(); playMove(el.dataset.uci); },

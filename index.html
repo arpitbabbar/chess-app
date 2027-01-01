@@ -16,9 +16,10 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="stylesheet" href="styles.css">
   <script>
-    // Apply the chosen theme before the page draws (no flash)
+    // Apply the chosen theme and board before the page draws (no flash)
     try {
       const s = JSON.parse(localStorage.getItem('chess-settings')) || {};
+      if (s.board) document.documentElement.dataset.board = s.board;
       if (s.theme === 'dark' || s.theme === 'light') document.documentElement.dataset.theme = s.theme;
     } catch (e) {}
   </script>

@@ -144,6 +144,22 @@ await b.send('Emulation.setTouchEmulationEnabled', { enabled: false });
 await sleep(2500); await b.shot(SHOTS + '13-free.png');
 ok(!(await b.eval(`[...document.querySelectorAll('#panel')].map(e => e.innerText).join().includes('undefined')`)), 'no stray text');
 
+// auto-reply: the other side answers with its best move, and the coach keeps talking about yours
+await b.goto(BASE); await b.click('[data-action="free"]'); await waitFor(b, `document.querySelectorAll('.tops .row').length === 3`, 8000);
+await b.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+await b.click('[data-action="reply"]'); await tap('f2'); await tap('f3');
+ok(await waitFor(b, `window.__chess.R.line.steps.length === 2 && window.__chess.R.line.i === 1`, 6000), 'auto-reply: the other side answers');
+ok(/^f3 is /.test((await plain('.coach h2')).trim()) && /Black replied/.test(await plain('#panel')), 'and the coach still talks about your move'); await b.shot(SHOTS + '14-reply.png');
+await tap('g2'); await tap('g4');
+ok(await waitFor(b, `/Qh4#$/.test(${line}) && /Qh4/.test(${line})`, 8000), 'it plays the best move: fool’s mate is punished');
+await b.click('[data-action="first"]'); await sleep(1500); ok(await b.eval(`window.__chess.R.line.i`) === -1, 'stepping back does not set it off');
+await b.click('[data-action="reply"]'); await tap('e2'); await tap('e4'); await sleep(2500); ok(await b.eval(line) === 'e4', 'switched off: you move both sides');
+await b.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+// board colours
+const dark = `getComputedStyle(document.querySelector('.sq.dark:not(.hl)')).backgroundColor`, was = await b.eval(dark);
+await b.click('[data-action="settings"]'); await b.click('.swatches [data-value="green"]'); ok(await b.eval(dark) !== was, 'board colour changes at once'); await b.shot(SHOTS + '15-boards.png');
+await b.click('[data-action="modal-close"]'); await b.goto(BASE + '#/board'); await waitFor(b, `!!document.querySelector('.sq.dark')`, 4000); ok(await b.eval(`document.documentElement.dataset.board`) === 'green', 'and is remembered');
+
 // saved, and no second wait
 await b.goto(BASE);
 ok((await b.text('.list')).includes('Asha'), 'the game is kept in the list');
