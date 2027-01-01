@@ -1,0 +1,11 @@
+{
+  "type": "module",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:ui": "node tests/ui/smoke.mjs",
+    "openings": "node tools/build-openings.mjs",
+    "start": "python3 -m http.server 8792 --bind 127.0.0.1"
+  }
+}

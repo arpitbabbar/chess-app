@@ -1,0 +1,104 @@
+// Clicks through the whole app in headless Chrome, like a first-time user. Needs `npm start` running (or BASE=the live address).
+// Screenshots go to tests/ui/shots/ (not saved in git). FULL=1 also downloads and tries the 95 MB engine.
+import { launch, sleep } from './browser.mjs';
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const BASE = process.env.BASE || 'http://127.0.0.1:8792/';
+const SHOTS = fileURLToPath(new URL('./shots/', import.meta.url));
+mkdirSync(SHOTS, { recursive: true });
+let failures = 0;
+const ok = (cond, msg) => { console.log(`${cond ? '✔' : '✖'} ${msg}`); if (!cond) failures++; };
+async function waitFor(b, expr, ms = 60000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (await b.eval(expr).catch(() => false)) return true; await sleep(200); }
+  return false;
+}
+const CLUB = `[White "Asha"]\n[Black "Ravi"]\n[Result "0-1"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 6. Rf1 Qxe4+ 7. Be2 Nf3# 0-1`;
+const b = await launch();
+await b.scheme(true);
+await b.goto(BASE);
+await waitFor(b, `!!document.querySelector('#pgn')`);
+await b.shot(SHOTS + '01-home.png');
+
+// a bad paste
+await b.type('#pgn', 'not a chess game');
+await b.click('[data-action="start"]');
+ok((await b.text('.err')).includes("doesn't look like a PGN"), 'a bad paste gets a readable message');
+ok(await b.eval(`document.querySelector('#pgn').value === 'not a chess game'`), 'and keeps what was pasted');
+
+// a real game, default settings
+await b.type('#pgn', CLUB);
+const t0 = Date.now();
+await b.click('[data-action="start"]');
+ok(await waitFor(b, `document.querySelectorAll('.board img').length === 32`, 5000), 'the board shows straight away');
+await b.shot(SHOTS + '02-working.png');
+ok(await waitFor(b, `!!window.__chess.R?.sum`, 90000), `review finished in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+ok(/moments that decided the game/i.test(await b.text('#panel')), 'summary lists the key moments');
+ok((await b.text('.review-head')).includes('Italian Game'), 'opening is named');
+await b.shot(SHOTS + '03-summary.png');
+
+// step through
+for (let i = 0; i < 7; i++) await b.click('[data-action="next"]');
+const nxe5 = await b.text('#panel');
+console.log('  ' + nxe5.split('\n').filter(Boolean).slice(0, 8).join('\n  '));
+ok(/4\. Nxe5 is (a|an) (mistake|blunder|inaccuracy|missed)/.test(nxe5), '4. Nxe5 is called out');
+ok(await b.eval(`!!document.querySelector('.arrows .best') && !!document.querySelector('.sq .badge')`), 'board shows the better move and a badge');
+await b.shot(SHOTS + '04-mistake.png');
+await b.eval(`document.querySelector('.right').scrollIntoView()`); await sleep(200);
+await b.shot(SHOTS + '05-explanation.png');
+
+// play a line on the board, and come back
+const fen = `[...document.querySelectorAll('.sq')].map(s => s.querySelector('img')?.alt[0] || '-').join('')`;
+const before = await b.eval(fen);
+await b.click('.line button:nth-of-type(3)');
+ok((await b.text('#line-note')).includes('move 3 of') && await b.eval(fen) !== before, 'a line can be played on the board');
+await sleep(500); await b.shot(SHOTS + '06-line.png');
+await b.click('[data-action="prev"]'); ok((await b.text('#line-note')).includes('move 2 of'), 'arrows step inside the line');
+await b.click('[data-action="line-close"]'); ok(await b.eval(fen) === before, 'back to the game');
+
+await b.click('[data-action="last"]');
+ok((await b.text('#panel')).includes('checkmate'), 'the last move is explained as checkmate');
+await b.click('[data-action="flip"]');
+ok(await b.eval(`document.querySelector('.sq').dataset.sq === 'h1'`), 'board turns round');
+await b.eval(`document.querySelector('#graph').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: document.querySelector('#graph').getBoundingClientRect().left + 2 }))`);
+ok(await b.eval(`window.__chess.R.ply === 0`), 'tapping the graph jumps to that move');
+
+// saved, and no second wait
+await b.goto(BASE);
+ok((await b.text('.list')).includes('Asha'), 'the game is kept in the list');
+await b.click('.game-row .open');
+ok(await waitFor(b, `!!window.__chess.R?.sum && !window.__chess.R.job`, 1500), 'opening it again is instant');
+await b.click('[data-action="home"]');
+await b.click('[data-action="remove"]'); ok(!(await b.text('#app')).includes('Asha'), 'a game can be removed');
+await b.click('[data-action="undo"]'); ok((await b.text('#app')).includes('Asha'), 'and brought back');
+
+// the sample, on a laptop screen in light mode
+await b.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+await b.scheme(false);
+await b.click('[data-action="sample"]');
+const t1 = Date.now();
+ok(await waitFor(b, `!!window.__chess.R?.sum`, 120000), `famous game reviewed in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
+await b.shot(SHOTS + '07-laptop.png');
+await b.click('#moves [data-ply="31"]');
+ok((await b.text('#panel')).includes('is brilliant'), "Morphy's queen sacrifice is brilliant");
+await b.shot(SHOTS + '08-brilliant.png');
+
+// leaving while it works, then coming back, picks up again
+await b.goto(BASE); await b.click('[data-action="sample"]'); await sleep(600);
+await b.click('[data-action="home"]'); await b.click('.game-row .open');
+ok(await waitFor(b, `!!window.__chess.R?.sum`, 120000), 'leaving mid-review and coming back works');
+
+if (process.env.FULL) {
+  await b.click('[data-action="again"]');
+  await b.click('#modal-body [data-key="engine"][data-value="full"]'); await b.click('#modal-body [data-key="depth"][data-value="quick"]');
+  await b.shot(SHOTS + '09-again.png');
+  const t2 = Date.now(); await b.click('[data-action="rerun"]');
+  ok(await waitFor(b, `!!window.__chess.R?.sum || !!window.__chess.R?.error`, 400000) && !(await b.eval(`window.__chess.R.error`)), `full engine: downloaded and reviewed in ${((Date.now() - t2) / 1000).toFixed(1)} s ${await b.eval(`window.__chess.R.error || ''`)}`);
+  ok((await b.text('#panel')).includes('Stockfish 19 Full'), 'summary says which engine was used');
+  ok(await b.eval(`caches.open('engine-files').then(c => c.keys()).then(k => k.length === 1)`), 'full engine is kept on the device');
+}
+ok(b.errors.length === 0, 'no errors in the console' + (b.errors.length ? ': ' + b.errors.join(' | ') : ''));
+await b.close();
+console.log(failures ? `\n${failures} failed` : '\nall good');
+process.exit(failures ? 1 : 0);

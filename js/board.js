@@ -1,0 +1,29 @@
+// Draws the board: pieces, last move, the label badge, arrows.
+import { LABELS } from './score.js';
+const NAMES = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+
+/** o = { fen, flip, last: { from, to }, label, arrows: [{ from, to, kind }] } */
+export function boardHtml(o) {
+  const rows = o.fen.split(' ')[0].split('/').map(r => r.replace(/\d/g, d => '.'.repeat(+d)));
+  const order = o.flip ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+  let h = '';
+  order.forEach((r, ri) => order.forEach((f, fi) => {
+    const sq = 'abcdefgh'[f] + (8 - r), x = rows[r][f], dark = (r + f) % 2;
+    const hl = o.last && (o.last.from === sq || o.last.to === sq);
+    const p = x !== '.' && (x === x.toUpperCase() ? 'w' : 'b') + x.toUpperCase();
+    h += `<div class="sq ${dark ? 'dark' : 'light'}${hl ? ' hl' + (o.label ? ' l-' + o.label : '') : ''}" data-sq="${sq}">`
+      + (fi === 0 ? `<i class="rank">${8 - r}</i>` : '') + (ri === 7 ? `<i class="file">${'abcdefgh'[f]}</i>` : '')
+      + (p ? `<img src="vendor/pieces/${p}.svg" alt="${p[0] === 'w' ? 'white' : 'black'} ${NAMES[x.toLowerCase()]}" draggable="false">` : '')
+      + (o.label && o.last?.to === sq ? `<b class="badge l-${o.label}" title="${LABELS[o.label].name}">${LABELS[o.label].mark}</b>` : '') + '</div>';
+  }));
+  return h + arrows(o.arrows || [], o.flip);
+}
+function arrows(list, flip) {
+  if (!list.length) return '';
+  const c = s => { const x = 'abcdefgh'.indexOf(s[0]), y = 8 - s[1]; return flip ? [7.5 - x, 7.5 - y] : [x + 0.5, y + 0.5]; };
+  return `<svg class="arrows" viewBox="0 0 8 8" aria-hidden="true">${list.map(a => {
+    const [x1, y1] = c(a.from), [x2, y2] = c(a.to), len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+    const bx = x2 - ux * 0.42, by = y2 - uy * 0.42, w = 0.24;
+    return `<g class="${a.kind}"><line x1="${x1 + ux * 0.3}" y1="${y1 + uy * 0.3}" x2="${bx}" y2="${by}"/><path d="M${x2 - ux * 0.05} ${y2 - uy * 0.05}L${bx - uy * w} ${by + ux * w}L${bx + uy * w} ${by - ux * w}z"/></g>`;
+  }).join('')}</svg>`;
+}
