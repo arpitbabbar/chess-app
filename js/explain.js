@@ -121,9 +121,10 @@ function downsides(fen, m) {
 
 /**
  * c = { fen, uci, label, was, now, before, after }  (before / after = engine results, was / now = mover's winning chances)
- * → { why: [sentences], better: { san, why, steps } | null, next: { title, steps } | null }
+ * → { short, why: [sentences], better: { san, why, steps } | null, next: { title, steps } | null }
  */
-export function explain(c) {
+export function explain(c) { const e = reasons(c); return { ...e, short: e.short || e.why[0] }; }
+function reasons(c) {
   const side = turnOf(c.fen), me = WHO[side], foe = WHO[other(side)];
   const played = playLine(c.fen, [c.uci])[0];
   const top = c.before.lines[0], mine = l => (l.mate == null ? 0 : side === 'w' ? l.mate : -l.mate);   // + = mover mates
@@ -152,11 +153,12 @@ export function explain(c) {
     why.push(...purpose(c.fen, line, mateNow, { backTo, doomed }));
     if (mateFor && mateFor <= 5 && !mateNow && !played.mate) why.push(`There was a faster finish, though: ${best[0].san} forces mate in ${mateFor}.`);
     if (!why.length) why.push(isBest ? `A quiet move, and the engine’s first choice. Nothing is hanging, and ${standing(c.after)}.` : `A quiet, solid move. Nothing is hanging, and ${standing(c.after)}.`);
-    return { why, better: c.label === 'good' ? better : null, next };
+    return { why, short: c.label === 'great' ? why[1] && `The only good move here. ${why[1]}` : c.label === 'brilliant' ? why[0].replace(/^(.*?)\..*$/, '$1, and it works.') : null, better: c.label === 'good' ? better : null, next };
   }
 
   // ---- bad moves: the strongest provable reason first
   const line = [played, ...reply], cost = swing(c.fen, line, side), could = swing(c.fen, best, side);
+  let short = null;
   if (c.after.over === 'draw') why.push(`The game is a draw after this${at(played.fen).isStalemate() ? ': it’s stalemate, because the other king has no legal move and isn’t in check' : ''}.`);
   if (mateFor) why.push(`${me} had a forced checkmate in ${mateFor}, starting with ${best[0].san}. This lets it slip.`);
   if (mateAgainst && mine(top) >= 0) {
@@ -180,16 +182,18 @@ export function explain(c) {
     const threat = forkThreat(c.fen, played.from) ? null : forkThreat(played.fen, played.to);
     if (threat) why.push(`The idea behind it: ${played.san} threatens ${threat.san}, a fork of ${the(threat.a)} and ${the(threat.b)}.`);
     if (taken && cost.net > -1) {
-      why.push(whyHanging(c.fen, played, r), `${me} gets the material back in the line below, but ends up with less than after ${best[0].san}.`);
+      short = whyHanging(c.fen, played, r);
+      why.push(short, `${me} gets the material back in the line below, but ends up with less than after ${best[0].san}.`);
     } else why.push(cost.net <= -1 ? `${me} was losing material anyway, but this makes it worse.` : reply[0]?.captured && answerTo !== reply[0].to ? 'Counting pieces, this holds up; the damage is to the position.' : 'No material is lost right away; the damage is to the position.', ...downsides(c.fen, played).slice(0, 2));
     if (gift) why.push(`${foe} can even give up ${the(gift)} with ${reply[0].san}: the engine rates what ${foe} gets for it higher than the material.`);
     else if (reply.length && !taken) { const p = purpose(played.fen, reply, 0, { backTo: answerTo }); why.push(p.length ? `${foe}’s best answer is ${reply[0].san}. ${p[0]}` : `${foe}’s best answer is ${reply[0].san}.`); }
   }
+  if (!short && /^(No material|Counting pieces|The idea behind)/.test(why[0])) short = `${better.san} was stronger. ${better.why[0]}`;
   // a mistake that only one reply punishes: worth knowing, because the opponent may well miss it
   const l2 = !c.after.over && c.after.lines[1], chance = l2 && forSide(winOf(l2), side);
   if (l2 && cost.net > -1 && !mateAgainst && reply[0].to !== played.to && chance - c.now >= 0.12 && chance >= c.was - 0.05) why.push(`It’s a tricky move to face, though: ${reply[0].san} is the only good answer. After the next best, ${playLine(played.fen, l2.pv.slice(0, 1))[0].san}, ${me} would have ${pc(chance)} winning chances.`);
   const a = standing(c.before), b = standing(c.after);
   why.push(a === b ? `${me}’s winning chances drop from ${pc(c.was)} to ${pc(c.now)}.` : `${me}’s winning chances drop from ${pc(c.was)} to ${pc(c.now)}: before, ${a}; now ${b}.`);
-  return { why, better, next };
+  return { why, short, better, next };
 }
 export { winAt };
