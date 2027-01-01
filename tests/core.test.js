@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readGame, tidy, opening, key } from '../js/pgn.js';
 import { label, winOf, scoreText, gameAccuracy } from '../js/score.js';
-import { backRank, inDanger, loose, motif, offer, playLine, swing } from '../js/tactics.js';
+import { backRank, forkThreat, inDanger, loose, motif, offer, playLine, swing } from '../js/tactics.js';
 import { explain, haul, trade } from '../js/explain.js';
 import { finished, markMoves } from '../js/review.js';
 import { parseInfo } from '../js/uci.js';
@@ -117,4 +117,18 @@ test('never claims material when nothing provable happens', () => {
 test('finished games need no engine; gaps are fine while it works', () => {
   const g = readGame('1. f3 e5 2. g4 Qh4#'); assert.deepEqual(finished(g), { over: 'mate', win: 0 });
   const marks = markMoves(g, [at(20), at(-50)], 0); assert.ok(marks[0]); assert.equal(marks[1], undefined);
+});
+
+test('11. Nb5 from a real club game: says what it threatens, what it leaves hanging, and that only one reply works', () => {
+  const fen = 'rn2k1nr/pbp1bpp1/1p2p1q1/6N1/3P3p/2N4P/PPP1BPP1/R1BQ1RK1 w kq - 1 11';
+  assert.equal(forkThreat(playLine(fen, ['c3b5'])[0].fen, 'b5').san, 'Nxc7+');
+  const L = (cp, pv) => ({ cp, pv: pv.split(' ') });
+  const e = say(fen, 'c3b5', { lines: [L(330, 'e2d3 f7f5 f1e1 e7g5 d1g4'), L(130, 'e2b5 e8f8')] }, { lines: [L(90, 'e7g5 e2f3 c7c6 b5d6 e8d7 d6b7 d7c7 b7a5 b6a5 c2c4'), L(320, 'c7c6 b5c7 e8d7')] });
+  const t = e.why.join(' ');
+  assert.match(t, /threatens Nxc7\+, a fork of the king on e8 and the rook on a8/); assert.match(t, /knight on g5 was already under attack.*Bxg5/); assert.match(t, /Bxg5 is the only good answer\. After the next best, c6/); assert.equal(e.better.san, 'Bd3');
+  assert.equal(forkThreat('4k3/8/8/8/8/8/8/N3K3 b - - 0 1', 'a1'), null);
+});
+test('a raw chess.com analysis export: wrapped comments, side lines, marks', () => {
+  const g = readGame('[Event "Live Chess"]\n[CurrentPosition "7r/Q4pp1/1p2pk2/8/P2P2P1/2P1qPr1/1P3R2/5RK1 w - - 1 29"]\n[WhiteTitle ""]\n\n1. e4 {[%clk 0:03:02][%timestamp 1]} 1... d5 {[%clk 0:03:02][%timestamp 1]} 2.\nexd5 {[%clk 0:03:00.1][%timestamp 39]} 2... Qxd5 $6 {[%clk 0:03:03.4][%timestamp\n6]} 3. Nc3 (3. Nf3 $9) (3. d4) 3... Qe6+ {[%clk\n0:03:04.9][%timestamp 5]} 0-1');
+  assert.deepEqual(g.moves.map(m => m.san), ['e4', 'd5', 'exd5', 'Qxd5', 'Nc3', 'Qe6+']);
 });

@@ -135,6 +135,19 @@ export function motif(fen, steps, end = steps.length - 1) {
   if (t && !ch.isCheck() && stuck(m.fen, t)) return { kind: 'trap', a: t };
   return null;
 }
+/** A fork the piece on `sq` threatens to play next, from a square where it can't simply be taken. → { san, a, b } */
+export function forkThreat(fen, sq) {
+  const ch = at(fen), me = ch.get(sq)?.color;
+  if (!me || (ch.turn() !== me && ch.isCheck())) return null;
+  const c = ch.turn() === me ? ch : at(pass(fen));
+  for (const m of c.moves({ square: sq, verbose: true })) {
+    c.move(m);
+    const safe = takeOn(c, m.to).gain === 0, hit = safe ? targets(c, m.to).filter(t => t.type !== 'p' && worth(c, t, m.promotion || m.piece)) : [];
+    c.undo();
+    if (hit.length >= 2) { hit.sort((a, b) => VAL[b.type] - VAL[a.type]); return { san: m.san, a: hit[0], b: hit[1] }; }
+  }
+  return null;
+}
 /** True if the attacked piece has no safe square to go to. */
 function stuck(fen, t) {
   const ch = at(fen);

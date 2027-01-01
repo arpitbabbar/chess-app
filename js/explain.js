@@ -1,6 +1,6 @@
 // Plain-words reasons for every label. Every sentence comes from something checked on the board or in the engine's line;
 // when nothing concrete can be proved, it says so instead of inventing a reason.
-import { PIECE, VAL, at, backRank, inDanger, isEndgame, isPassed, loose, motif, offer, other, pass, pawnsOnFile, pieces, playLine, swing, takeOn, targets, turnOf } from './tactics.js';
+import { PIECE, VAL, at, backRank, forkThreat, inDanger, isEndgame, isPassed, loose, motif, offer, other, pass, pawnsOnFile, pieces, playLine, swing, takeOn, targets, turnOf } from './tactics.js';
 import { BAD, forSide, winAt, winOf } from './score.js';
 
 const WHO = { w: 'White', b: 'Black' };
@@ -69,7 +69,9 @@ function purpose(fen, steps, mateIn, { backTo = null, doomed = false } = {}) {
   if (out.length < 2 && !hung.some(h => h.sq === m.to) && !ch.isCheck()) {   // new threats (would win something if they ignored it)
     const old = new Set((before.isCheck() ? [] : loose(fen)).map(t => t.sq));
     const t = inDanger(m.fen, foe).find(t => !old.has(t.sq) && t.gain >= 2);
+    const f = !t && !forkThreat(fen, m.from) && forkThreat(m.fen, m.to);
     if (t) out.push(`It threatens ${t.san}, going after ${the(t)}.`);
+    else if (f) out.push(`It threatens ${f.san}, a fork of ${the(f.a)} and ${the(f.b)}.`);
   }
   if (out.length < 2 && m.castle) out.push('It tucks the king away and brings the rook into the game.');
   if (out.length < 2 && before.isCheck()) out.push('It gets out of check.');
@@ -109,7 +111,7 @@ function downsides(fen, m) {
   if (!m.castle && 'kr'.includes(m.piece) && mine(left) < mine(rights)) out.push(mine(left) ? 'It gives up the right to castle on one side.' : 'It gives up the right to castle, so the king stays in the middle.');
   const k = before.findPiece({ type: 'k', color: side })[0], row = side === 'w' ? '1' : '8', start = side === 'w' ? '2' : '7';
   if (m.piece === 'p' && k[1] === row && !'de'.includes(k[0]) && m.from[1] === start && Math.abs(m.from.charCodeAt(0) - k.charCodeAt(0)) <= 1 && !isEndgame(fen)) out.push('It moves a pawn that was sheltering the king, and pawns can’t go back.');
-  if (moveNo <= 8 && m.piece === 'q' && !m.captured) out.push('It brings the queen out early, where weaker pieces can chase it and gain time.');
+  if (moveNo <= 8 && m.piece === 'q' && m.from === (side === 'w' ? 'd1' : 'd8') && !m.captured) out.push('It brings the queen out early, where weaker pieces can chase it and gain time.');
   const home = side === 'w' ? '1' : '8';
   if (moveNo <= 10 && 'nb'.includes(m.piece) && m.from[1] !== home && !m.captured && !inDanger(fen, side).some(d => d.sq === m.from) && pieces(before, side).some(p => 'nb'.includes(p.type) && p.sq[1] === home)) out.push('It moves the same piece again while others are still waiting at home.');
   if ('nb'.includes(m.piece) && !m.captured && 'ah'.includes(m.to[0]) && m.piece === 'n') out.push('A knight on the edge of the board reaches far fewer squares.');
@@ -173,11 +175,19 @@ export function explain(c) {
   }
   if (!mateFor && could.net >= 1 && could.net > cost.net && why.length < 3) why.push(`There was material to win here with ${best[0].san}.`);
   if (!why.length) {
-    const gift = reply.length && offer(reply[0]);
-    why.push(cost.net <= -1 ? `${me} was losing material anyway, but this makes it worse.` : reply[0]?.captured && answerTo !== reply[0].to ? 'Counting pieces, this holds up; the damage is to the position.' : 'No material is lost right away; the damage is to the position.', ...downsides(c.fen, played).slice(0, 2));
+    const gift = reply.length && offer(reply[0]), r = reply[0];
+    const taken = r?.captured && answerTo !== r.to && takeOn(at(played.fen), r.to).gain >= 2;
+    const threat = forkThreat(c.fen, played.from) ? null : forkThreat(played.fen, played.to);
+    if (threat) why.push(`The idea behind it: ${played.san} threatens ${threat.san}, a fork of ${the(threat.a)} and ${the(threat.b)}.`);
+    if (taken && cost.net > -1) {
+      why.push(whyHanging(c.fen, played, r), `${me} gets the material back in the line below, but ends up with less than after ${best[0].san}.`);
+    } else why.push(cost.net <= -1 ? `${me} was losing material anyway, but this makes it worse.` : reply[0]?.captured && answerTo !== reply[0].to ? 'Counting pieces, this holds up; the damage is to the position.' : 'No material is lost right away; the damage is to the position.', ...downsides(c.fen, played).slice(0, 2));
     if (gift) why.push(`${foe} can even give up ${the(gift)} with ${reply[0].san}: the engine rates what ${foe} gets for it higher than the material.`);
-    else if (reply.length) { const p = purpose(played.fen, reply, 0, { backTo: answerTo }); why.push(p.length ? `${foe}’s best answer is ${reply[0].san}. ${p[0]}` : `${foe}’s best answer is ${reply[0].san}.`); }
+    else if (reply.length && !taken) { const p = purpose(played.fen, reply, 0, { backTo: answerTo }); why.push(p.length ? `${foe}’s best answer is ${reply[0].san}. ${p[0]}` : `${foe}’s best answer is ${reply[0].san}.`); }
   }
+  // a mistake that only one reply punishes: worth knowing, because the opponent may well miss it
+  const l2 = !c.after.over && c.after.lines[1], chance = l2 && forSide(winOf(l2), side);
+  if (l2 && cost.net > -1 && !mateAgainst && reply[0].to !== played.to && chance - c.now >= 0.12 && chance >= c.was - 0.05) why.push(`It’s a tricky move to face, though: ${reply[0].san} is the only good answer. After the next best, ${playLine(played.fen, l2.pv.slice(0, 1))[0].san}, ${me} would have ${pc(chance)} winning chances.`);
   const a = standing(c.before), b = standing(c.after);
   why.push(a === b ? `${me}’s winning chances drop from ${pc(c.was)} to ${pc(c.now)}.` : `${me}’s winning chances drop from ${pc(c.was)} to ${pc(c.now)}: before, ${a}; now ${b}.`);
   return { why, better, next };
