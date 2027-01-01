@@ -7,6 +7,7 @@ Type your chess.com username and pick a game, or paste any PGN. Get every move l
 - **The better move, and why**, plus how the opponent punishes the mistake. Every line can be stepped through on the board.
 - **Analysis board.** Move any piece from any position in the game (or from an empty board): a live engine shows the three best lines, and your own
   moves get labelled and explained too. With Auto-reply on, the other side answers with its best move.
+- **Time.** Clocks for every move, longest think, mistakes made in time trouble, and how the game ended (on time, resignation, checkmate…).
 - **Moments that decided the game**, accuracy for both sides, a winning-chances graph, the opening's name.
 - **Stockfish 19 on your own device.** Lite (2 MB) by default; the full engine (95 MB, one download) if you want it. No account, and reviews never leave the device.
 - Works offline once opened, installs to the home screen, keeps your games in the browser.
@@ -34,6 +35,7 @@ npm start & npm run test:ui    # clicks through the whole app in headless Chrome
 | `js/score.js` | engine score → winning chances → label, and accuracy |
 | `js/tactics.js` | checkable facts: hanging pieces, material a line wins, forks, pins, skewers, discovered attacks, traps, back-row mates |
 | `js/explain.js` | turns those facts into sentences |
+| `js/time.js` | clocks, time per move, how the game ended |
 | `js/review.js` | puts a whole review together |
 | `js/app.js` · `js/board.js` · `js/store.js` | the screens · the board · games and settings saved in the browser |
 | `tools/build-openings.mjs` | rebuilds `data/openings.json` |

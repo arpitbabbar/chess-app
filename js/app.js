@@ -9,6 +9,8 @@ import { scoreText, winAt } from './score.js';
 import { at, playLine } from './tactics.js';
 import { boardHtml, slide } from './board.js';
 import { cleanName, gameNo, recent } from './chesscom.js';
+import { clockAt, clockText, lowTime, spentText, timeStory } from './time.js';
+import { standing } from './explain.js';
 
 const SAMPLE = `[Event "A night at the opera, Paris 1858"]\n[White "Paul Morphy"]\n[Black "Duke Karl and Count Isouard"]\n[Date "1858.11.02"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
 let draft = '', problem = '', bigReady = false, openings = null;
@@ -36,7 +38,7 @@ const engineOptions = () => `<div class="opt"><p>Engine</p>${seg('engine', { lit
 
 function gameRow(g) {
   const acc = g.acc ? `<span class="accs"><i class="w">${Math.round(g.acc.w ?? 0)}</i><i class="b">${Math.round(g.acc.b ?? 0)}</i></span>` : '';
-  const line = c => `<span class="p"><i class="dot ${c}"></i><span class="ellipsis">${esc(who(g, c))}</span>${(g.headers.Result === '1-0' && c === 'w') || (g.headers.Result === '0-1' && c === 'b') ? '<em>won</em>' : ''}</span>`;
+  const line = c => `<span class="p"><i class="dot ${c}"></i><span class="ellipsis">${esc(who(g, c))}</span>${(g.headers.Result === '1-0' && c === 'w') || (g.headers.Result === '0-1' && c === 'b') ? `<em>won${/on time|time forfeit/i.test(g.headers.Termination || '') ? ' on time' : ''}</em>` : ''}</span>`;
   return `<div class="game-row"><button class="open" data-action="open" data-id="${g.id}"><span class="ps">${line('w')}${line('b')}<small class="ellipsis">${[g.opening, g.headers.Date?.replace(/\./g, '-')].filter(Boolean).map(esc).join(' · ')}</small></span>${acc}</button>
     <button class="icon-btn quiet" data-action="remove" data-id="${g.id}" aria-label="Remove this game">${icon('trash-2')}</button></div>`;
 }
@@ -63,7 +65,7 @@ function mineHtml() {
     ${C.error ? `<p class="err" role="alert">${esc(C.error)}</p>` : ''}`;
   const rows = C.games.slice(0, C.shown).map((g, i) => {
     const old = reviewed(g.url), acc = old?.acc?.[g.side];
-    return `<button class="pick" data-action="pick" data-i="${i}"><i class="dot ${g.side}" title="You played ${g.side === 'w' ? 'White' : 'Black'}"></i><span class="ps"><span class="p"><span class="ellipsis">${esc(g.foe)}</span><small>${g.rating || ''}</small></span><small class="ellipsis">${[ago(g.at), g.pace, g.opening].filter(Boolean).map(esc).join(' · ')}</small></span>${acc != null ? `<span class="seen" title="Your accuracy">${Math.round(acc)}</span>` : ''}<b class="out ${g.outcome}">${{ won: 'Won', lost: 'Lost', draw: 'Draw' }[g.outcome]}</b></button>`;
+    return `<button class="pick" data-action="pick" data-i="${i}"><i class="dot ${g.side}" title="You played ${g.side === 'w' ? 'White' : 'Black'}"></i><span class="ps"><span class="p"><span class="ellipsis">${esc(g.foe)}</span><small>${g.rating || ''}</small></span><small class="ellipsis">${[ago(g.at), g.how, g.pace, g.opening].filter(Boolean).map(esc).join(' · ')}</small></span>${acc != null ? `<span class="seen" title="Your accuracy">${Math.round(acc)}</span>` : ''}<b class="out ${g.outcome}">${{ won: 'Won', lost: 'Lost', draw: 'Draw' }[g.outcome]}</b></button>`;
   }).join('');
   return `<h2>Which game shall we look at?</h2><p class="conn"><span class="ellipsis">${esc(name)} on chess.com</span><button data-action="reload" aria-label="Check for new games">${C.loading ? '<span class="spinner"></span>' : icon('refresh-cw')}</button><button data-action="disconnect">Change</button></p>
     ${C.error ? `<p class="err" role="alert">${esc(C.error)}</p>` : ''}
@@ -152,21 +154,45 @@ function lineHtml(baseFen, steps, title, max = 10) {
   return `<div class="line">${h}</div>`;
 }
 
+/* ---------- time ---------- */
+/** "3+2" from "180+2" */
+const control = () => { const m = /^(\d+)(?:\+(\d+))?$/.exec(R.rec.headers.TimeControl || ''); return m ? `${m[1] % 60 ? `${m[1]}s` : m[1] / 60}+${m[2] || 0}` : ''; };
+/** How it ended, and for games that didn't end on the board, who was better at that moment. */
+function endHtml() {
+  const e = R.game.ending, r = R.results.at(-1); if (!e) return '';
+  const extra = e.how === 'checkmate' || e.how === 'draw' || !r || r.over ? '' : `<small>${e.how === 'time' ? 'When the clock ran out' : 'At that moment'}, ${esc(standing(r).replace(' is ', ' was ').replace(' has ', ' had '))} on the board.</small>`;
+  return `<div class="ended">${e.how === 'time' ? icon('clock') : ''}<span><b>${esc(e.text)}</b>${extra}</span></div>`;
+}
+function timeHtml() {
+  const c = R.game.clock; if (!c) return '';
+  const t = timeStory(c, R.game.moves, R.marks, R.game.ending, new Set(['mistake', 'miss', 'blunder'])), w = t.w, b = t.b; if (!w || !b) return '';
+  const row = (f, label) => `<div><b>${f(w)}</b><span>${label}</span><b>${f(b)}</b></div>`;
+  const slow = s => `<button data-action="go" data-ply="${s.slow + 1}">${spentText(c.spent[s.slow])} ${mv(R.game.moves[s.slow].san)}</button>`;
+  const notes = ['w', 'b'].map(s => { const x = t[s], n = esc(who(R.rec, s)); return x.rushed >= 2 ? `${x.rushed} of ${n}’s ${x.errs} mistakes came with under ${t.low} seconds left.` : x.fast >= 2 ? `${x.fast} of ${n}’s ${x.errs} mistakes were played in under 3 seconds.` : ''; }).filter(Boolean);
+  return `<h3>Time</h3><div class="counts times">${row(x => clockText(x.end), 'Left at the end')}${row(x => spentText(x.average), 'Average per move')}${row(slow, 'Longest think')}</div>${notes.map(n => `<p class="cap">${n}</p>`).join('')}`;
+}
+/** "18s · 1:35 left" for the move on the board */
+function tookHtml(i) {
+  const c = R.game.clock; if (!c || c.left[i] == null) return '';
+  const low = c.left[i] < lowTime(c.base);
+  return `<small class="took ${low ? 'low' : ''}">${icon('clock')}${c.spent[i] != null ? `${spentText(c.spent[i])} · ` : ''}${clockText(c.left[i])} left</small>`;
+}
+
 /* ---------- Report ---------- */
 function reportHtml() {
   const s = R.sum, g = R.game, w = R.rec.headers.Result;
   if (!s) return R.error ? '' : `<div class="wait"><span class="spinner"></span><p>Checking your game…</p></div>`;
   const win = w === '1-0' ? 'w' : w === '0-1' ? 'b' : null, list = moments();
   const side = c => `<div class="side-acc ${win === c ? 'won' : ''}"><span class="p"><i class="dot ${c}"></i><span class="ellipsis">${esc(who(R.rec, c))}</span></span><b>${s.accuracy[c] == null ? '–' : s.accuracy[c].toFixed(1)}</b><small>${win === c ? 'accuracy · won' : 'accuracy'}</small></div>`;
-  return `<p class="cap top">${[R.op.name, R.rec.headers.Date?.replace(/\./g, '-')].filter(Boolean).map(esc).join(' · ')}</p><div class="versus">${side('w')}${side('b')}</div>
+  return `<p class="cap top">${[R.op.name, R.rec.headers.Date?.replace(/\./g, '-'), control()].filter(Boolean).map(esc).join(' · ')}</p>${endHtml()}<div class="versus">${side('w')}${side('b')}</div>
     <div class="graph" id="graph">${graphHtml()}</div><p class="cap">White’s winning chances. Tap anywhere to go there.</p>
     ${list.length ? `<h3>Key moments</h3><div class="moments">${list.map(i => `<button data-action="go" data-ply="${i + 1}">${badge(R.marks[i].label)}<span><b>${dots(g.moves[i])} ${fig(g.moves[i].san)}</b><small>${text(say(i).short)}</small></span>${icon('chevron-right')}</button>`).join('')}</div>` : '<p class="calm">No big mistakes by either side. A steady game.</p>'}
-    <h3>All moves</h3><div class="counts">${Object.keys(LABELS).filter(l => s.counts.w[l] || s.counts.b[l]).map(l => `<div><b>${s.counts.w[l] || 0}</b><span>${badge(l)}${LABELS[l].name}</span><b>${s.counts.b[l] || 0}</b></div>`).join('')}</div>`;
+    ${timeHtml()}<h3>All moves</h3><div class="counts">${Object.keys(LABELS).filter(l => s.counts.w[l] || s.counts.b[l]).map(l => `<div><b>${s.counts.w[l] || 0}</b><span>${badge(l)}${LABELS[l].name}</span><b>${s.counts.b[l] || 0}</b></div>`).join('')}</div>`;
 }
 
 /* ---------- Review: one move at a time ---------- */
-function coach(title, label, score, e, body) {
-  return `<article class="coach ${label ? 'l-' + label : ''}"><header>${label ? badge(label) : '<span class="spinner"></span>'}<h2>${title}</h2>${score ? `<span class="score">${score}</span>` : ''}</header>
+function coach(title, label, score, e, body, took = '') {
+  return `<article class="coach ${label ? 'l-' + label : ''}"><header>${label ? badge(label) : '<span class="spinner"></span>'}<div class="ttl"><h2>${title}</h2>${took}</div>${score ? `<span class="score">${score}</span>` : ''}</header>
     ${e ? `<p class="short">${text(e.short)}</p>${body}` : '<p class="short muted">The engine is checking this move…</p>'}</article>`;
 }
 function whyHtml(e, lines) {
@@ -182,17 +208,18 @@ function reviewHtml() {
   }
   if (i < 0) return `<article class="coach"><header><h2>Start of the game</h2></header><p class="short">${esc(R.op.name || 'Press the arrow to begin.')}</p></article>${movesHtml()}`;
   const m = g.moves[i], k = R.marks[i], title = `${fig(m.san)} ${k ? `is ${AN[k.label]}` : ''}`;
-  if (!k) return coach(title, null, '', null, '') + movesHtml();
+  const over = R.ply === g.moves.length && g.ending && g.ending.how !== 'checkmate' ? endHtml() : '';   // the last move: say how it ended
+  if (!k) return over + coach(title, null, '', null, '', tookHtml(i)) + movesHtml();
   const e = say(i), bad = BAD.has(k.label), fen = g.fens[i], show = bad || k.label === 'good';
   const acts = `<div class="acts">${show && e.better ? `<button class="act best" data-action="demo" data-what="better">${icon('circle-check')} <span>Best: ${fig(e.better.san)}</span></button>` : ''}${bad && e.next ? `<button class="act" data-action="demo" data-what="next"><span>Then ${fig(e.next.steps[0].san)}</span></button>` : ''}<button class="act" data-action="more" aria-expanded="${R.more}">${R.more ? 'Less' : 'Why?'}</button></div>`;
   const lines = (show && e.better ? `<h4>Better: ${fig(e.better.san)}</h4>${e.better.why.filter(t => !e.short.includes(t)).map(t => `<p>${text(t)}</p>`).join('')}${lineHtml(fen, e.better.steps, `If ${e.better.san}`)}` : '')
     + (e.next ? `<h4>${esc(e.next.title)}</h4>${lineHtml(g.fens[i + 1], e.next.steps, e.next.title)}` : '');
-  return coach(title, k.label, scoreText(R.results[i + 1]), e, acts + whyHtml(e, lines)) + movesHtml();
+  return over + coach(title, k.label, scoreText(R.results[i + 1]), e, acts + whyHtml(e, lines), tookHtml(i)) + movesHtml();
 }
-const moveBtn = (m, i) => `<button data-action="go" data-ply="${i + 1}" class="${R.ply === i + 1 && !R.line?.mine ? 'on' : ''}">${R.marks[i] ? badge(R.marks[i].label) : ''}${mv(m.san)}</button>`;
+const moveBtn = (m, i, time) => `<button data-action="go" data-ply="${i + 1}" class="${R.ply === i + 1 && !R.line?.mine ? 'on' : ''}">${R.marks[i] ? badge(R.marks[i].label) : ''}${mv(m.san)}${time && R.game.clock?.spent[i] != null ? `<small>${spentText(R.game.clock.spent[i])}</small>` : ''}</button>`;
 function movesHtml() {
   let h = '';
-  R.game.moves.forEach((m, i) => { if (m.side === 'w' || !i) h += `<span>${m.no}</span>`; if (!i && m.side === 'b') h += '<span></span>'; h += moveBtn(m, i); });
+  R.game.moves.forEach((m, i) => { if (m.side === 'w' || !i) h += `<span>${m.no}</span>`; if (!i && m.side === 'b') h += '<span></span>'; h += moveBtn(m, i, true); });
   return `<div class="ml" id="moves">${h}</div>`;
 }
 const stripHtml = () => R.game.moves.map((m, i) => (m.side === 'w' || !i ? `<span>${dots(m)}</span>` : '') + moveBtn(m, i)).join('');
@@ -300,7 +327,13 @@ function boardState() {
   const i = R.ply - 1, k = R.marks[i];
   return { ...o, last: R.game.moves[i], label: k?.label, arrows: k && BAD.has(k.label) ? arrow(R.results[i].lines[0].pv[0]) : [] };
 }
-const playerHtml = c => `<i class="dot ${c}"></i><span class="ellipsis">${esc(who(R.rec, c))}</span>${R.rec.headers[c === 'w' ? 'WhiteElo' : 'BlackElo'] ? `<small>${esc(R.rec.headers[c === 'w' ? 'WhiteElo' : 'BlackElo'])}</small>` : ''}${R.sum?.accuracy[c] != null ? `<b title="Accuracy">${R.sum.accuracy[c].toFixed(1)}</b>` : ''}`;
+const playerHtml = c => `<i class="dot ${c}"></i><span class="ellipsis">${esc(who(R.rec, c))}</span>${R.rec.headers[c === 'w' ? 'WhiteElo' : 'BlackElo'] ? `<small>${esc(R.rec.headers[c === 'w' ? 'WhiteElo' : 'BlackElo'])}</small>` : ''}${clockHtml(c)}`;
+/** The clock at this point of the game; without clocks, the accuracy. */
+function clockHtml(c) {
+  const k = R.game.clock; if (!k) return R.sum?.accuracy[c] != null ? `<b title="Accuracy">${R.sum.accuracy[c].toFixed(1)}</b>` : '';
+  const ply = R.tab === 'report' ? R.game.moves.length : R.ply, t = clockAt(k, R.game.moves, c, ply, R.game.ending);
+  return `<b class="clock ${t < lowTime(k.base) ? 'low' : ''}" title="Time left">${icon('clock')}${clockText(t)}</b>`;
+}
 function paintEval() {
   const r = R.line ? seen.get(lineFen()) : R.results[R.ply], el = $('#eval'); if (!r) return;
   el.style.setProperty('--w', winAt(r)); el.title = `White’s winning chances: ${Math.round(winAt(r) * 100)}%`;

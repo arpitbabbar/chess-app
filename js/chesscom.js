@@ -22,7 +22,9 @@ const DRAW = new Set(['agreed', 'repetition', 'stalemate', 'insufficient', '50mo
 export function brief(g, name) {
   const mine = g.white.username.toLowerCase() === name.toLowerCase() ? 'white' : 'black', me = g[mine], foe = g[mine === 'white' ? 'black' : 'white'];
   const eco = (g.eco || '').split('/openings/')[1] || '';
+  const why = me.result === 'win' ? foe.result : me.result;
   return {
+    how: { timeout: 'on time', resigned: 'resigned', checkmated: 'checkmate', abandoned: 'left the game', timevsinsufficient: 'time ran out', stalemate: 'stalemate', repetition: 'repetition', agreed: 'agreed' }[why] || '',
     url: g.url, pgn: g.pgn, side: mine[0], foe: foe.username, rating: foe.rating, at: g.end_time * 1000, pace: g.time_class,
     outcome: me.result === 'win' ? 'won' : DRAW.has(me.result) ? 'draw' : 'lost',
     opening: decodeURIComponent(eco).replace(/-?\d+\.+.*$/, '').replace(/-/g, ' ').trim(),

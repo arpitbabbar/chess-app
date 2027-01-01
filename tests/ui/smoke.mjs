@@ -144,6 +144,15 @@ await b.send('Emulation.setTouchEmulationEnabled', { enabled: false });
 await sleep(2500); await b.shot(SHOTS + '13-free.png');
 ok(!(await b.eval(`[...document.querySelectorAll('#panel')].map(e => e.innerText).join().includes('undefined')`)), 'no stray text');
 
+// clocks, and a game lost on time
+const TIMED = `[White "Asha"]\n[Black "Ravi"]\n[Result "0-1"]\n[TimeControl "180+0"]\n[Termination "Ravi won on time"]\n\n1. e4 {[%clk 0:02:59]} e5 {[%clk 0:02:58]} 2. Nf3 {[%clk 0:02:30]} Nc6 {[%clk 0:02:40]} 3. Bc4 {[%clk 0:00:21]} Nf6 {[%clk 0:02:10]} 4. Ng5 {[%clk 0:00:12.5]} Nxe4 {[%clk 0:02:01]} 0-1`;
+await b.goto(BASE); await b.eval(`document.querySelector('#hand').open = true`); await b.type('#pgn', TIMED); await b.click('[data-action="start"]'); await waitFor(b, `!!window.__chess.R?.sum && !window.__chess.R.job`, 60000);
+ok(/Ravi won on time/.test(await plain('.ended')) && /When the clock ran out, White/.test(await plain('.ended')), 'report says it ended on time, and who was better on the board'); await b.shot(SHOTS + '16-time-report.png');
+ok(/2m 9s ?Bc4/.test(await plain('.times')), 'longest think is shown');
+await b.click('.times button'); ok(/2m 9s · 0:21 left/.test(await plain('.took')), 'each move shows the time it took and what was left');
+await b.click('[data-action="last"]'); ok(/won on time/.test(await plain('#panel')) && /^0:00$/.test((await plain('[data-side="w"] .clock')).trim()), 'the last move shows the flag fell'); await b.shot(SHOTS + '17-time-end.png');
+await b.eval(`localStorage.setItem('chess-games', JSON.stringify(JSON.parse(localStorage['chess-games']).slice(1)))`);
+
 // auto-reply: the other side answers with its best move, and the coach keeps talking about yours
 await b.goto(BASE); await b.click('[data-action="free"]'); await waitFor(b, `document.querySelectorAll('.tops .row').length === 3`, 8000);
 await b.send('Emulation.setTouchEmulationEnabled', { enabled: true });

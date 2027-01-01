@@ -154,3 +154,25 @@ test('chess.com: newest first, goes back month by month, skips variants, readabl
     globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); }; await assert.rejects(recent('x1'), /didn’t answer|offline/);
   } finally { globalThis.fetch = real; }
 });
+
+const { clockAt, clockText, spentText, timeStory } = await import('../js/time.js');
+const timed = (term, control = '180+2', res = '0-1') => readGame(`[White "Asha"]\n[Black "Ravi"]\n[Result "${res}"]\n[TimeControl "${control}"]\n[Termination "${term}"]\n\n1. e4 {[%clk 0:03:02][%timestamp 1]} 1... e5 {[%clk 0:03:00.5]} 2. Nf3 {[%clk\n0:02:42]} (2. d4 {[%clk 0:00:01]}) 2... Nc6 {[%clk 0:02:30]} 3. Bc4 {[%clk 0:00:08.4]} ${res}`);
+test('clocks: time left and time spent, with increment, ignoring side lines', () => {
+  const g = timed('Ravi won on time'); assert.deepEqual(g.clock.left, [182, 180.5, 162, 150, 8.4]);
+  assert.deepEqual(g.clock.spent.map(x => Math.round(x * 10) / 10), [0, 1.5, 22, 32.5, 155.6]);
+  assert.equal(clockAt(g.clock, g.moves, 'w', 0), 180); assert.equal(clockAt(g.clock, g.moves, 'w', 4), 162);
+  assert.equal(clockText(95.4), '1:35'); assert.equal(clockText(8.4), '0:08.4'); assert.equal(clockText(3700), '1:01:40'); assert.equal(spentText(72), '1m 12s'); assert.equal(spentText(59.7), '1m');
+  assert.equal(timed('x', '1/86400').clock, null, 'daily games have no clock'); assert.equal(readGame('1. e4 e5').clock, null);
+});
+test('how the game ended: chess.com and Lichess wording', () => {
+  const e = (...a) => timed(...a).ending;
+  assert.deepEqual(e('Ravi won on time'), { how: 'time', loser: 'w', text: 'Ravi won on time' }); assert.equal(e('Time forfeit').text, 'Ravi won on time');
+  assert.equal(e('Ravi won by resignation').text, 'Ravi won by resignation'); assert.equal(e('Normal').text, 'Ravi won by resignation'); assert.equal(e('Abandoned').text, 'Ravi won: Asha left the game');
+  assert.equal(e('Game drawn by timeout vs insufficient material', '180', '1/2-1/2').text, 'Draw by timeout vs insufficient material'); assert.equal(e('').text, 'Ravi won');
+  assert.equal(readGame('1. f3 e5 2. g4 Qh4#').ending.text, 'Black won by checkmate'); assert.equal(readGame('1. e4 e5').ending, null);
+  const g = timed('Ravi won on time'); assert.equal(clockAt(g.clock, g.moves, 'w', 5, g.ending), 0, 'flag fell');
+});
+test('time story: longest think and mistakes made in time trouble', () => {
+  const g = timed('Ravi won on time'), marks = ['best', 'best', 'mistake', 'best', 'blunder'].map(label => ({ label })), s = timeStory(g.clock, g.moves, marks, g.ending, new Set(['mistake', 'blunder']));
+  assert.equal(s.w.slow, 4); assert.equal(s.w.errs, 2); assert.equal(s.w.end, 0); assert.equal(s.b.errs, 0);
+});

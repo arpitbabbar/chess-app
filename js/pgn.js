@@ -1,5 +1,6 @@
 // Reading a pasted game.
 import { Chess } from '../vendor/chess.js';
+import { clocks, ending } from './time.js';
 
 /** Short fingerprint of a position (pieces, turn, castling, en passant), used to look up openings. */
 export function key(fen) {
@@ -38,10 +39,9 @@ export function readGame(text) {
   const fens = [hist[0].before, ...hist.map(m => m.after)];
   const end = ch.isCheckmate() ? 'mate' : ch.isDraw() ? 'draw' : null;   // draw: stalemate, repetition, bare kings, 50 moves
   const no = +fens[0].split(' ')[5] * 2 + (hist[0].color === 'b' ? 1 : 0) - 2;   // for games that start from a set position
-  return {
-    headers, pgn, fens, startFen: fens[0], end,
-    moves: hist.map((m, i) => ({ ply: i, no: Math.floor((no + i) / 2) + 1, side: m.color, san: m.san, uci: m.from + m.to + (m.promotion || ''), from: m.from, to: m.to, piece: m.piece, captured: m.captured })),
-  };
+  const said = new Map(ch.getComments().map(c => [c.fen, c.comment]));
+  const moves = hist.map((m, i) => ({ ply: i, no: Math.floor((no + i) / 2) + 1, side: m.color, san: m.san, uci: m.from + m.to + (m.promotion || ''), from: m.from, to: m.to, piece: m.piece, captured: m.captured }));
+  return { headers, pgn, fens, startFen: fens[0], end, moves, clock: clocks(moves, hist.map(m => said.get(m.after)), headers.TimeControl), ending: ending(headers, moves, end) };
 }
 
 /** Which positions are known theory, and the opening's name. Stops at the first move out of book. */
